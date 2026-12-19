@@ -8,3 +8,6 @@ target/
 .DS_Store
 *.log
 *.bak-*
+bin/
+local.properties
+.env.test
