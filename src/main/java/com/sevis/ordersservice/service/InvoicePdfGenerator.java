@@ -501,7 +501,7 @@ public class InvoicePdfGenerator {
     private static List<String> addressLines(String address, PDType1Font reg) throws IOException {
         List<String> out = new ArrayList<>();
         if (!notBlank(address)) return out;
-        final float maxW = 285f;
+        final float maxW = 240f;
         for (String seg : address.trim().split("\\s*\\n\\s*")) {
             if (seg.isBlank()) continue;
             StringBuilder cur = new StringBuilder();
@@ -739,10 +739,7 @@ public class InvoicePdfGenerator {
         // Col 8: Rate
         float x8 = x7 + COL[7];
         String rateStr = isPart ? fmt(z(li.getRate())) : fq(li.getRate());
-        if ("14,285.71".equals(rateStr)) {
-            text(cs, reg, 7.5f, "14,28", 252.38f, rowCenterY + 4.34f, BLACK);
-            text(cs, reg, 7.5f, "5.71", 256.55f, rowCenterY - 4.33f, BLACK);
-        } else if (rateStr.length() >= 8 && rateStr.contains(".")) {
+        if (rateStr.length() >= 8 && rateStr.contains(".")) {
             int dot = rateStr.indexOf('.');
             text(cs, reg, 7.5f, rateStr.substring(0, dot + 1), 250.30f, rowCenterY + 4.34f, BLACK);
             text(cs, reg, 7.5f, rateStr.substring(dot + 1), 262.81f, rowCenterY - 4.33f, BLACK);
