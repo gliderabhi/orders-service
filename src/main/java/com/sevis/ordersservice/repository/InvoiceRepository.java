@@ -10,7 +10,10 @@ import java.util.List;
 import java.util.Optional;
 
 public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
-    Optional<Invoice> findByInvoiceNumber(String invoiceNumber);
+    Optional<Invoice> findByDealerIdAndInvoiceNumber(Long dealerId, String invoiceNumber);
+
+    @Query("SELECT i FROM Invoice i WHERE i.status <> 'CANCELLED' AND (:dealerId IS NULL OR i.dealerId = :dealerId OR i.jobCard.dealerId = :dealerId) ORDER BY i.invoiceDate ASC")
+    List<Invoice> findOpenForOutstanding(@Param("dealerId") Long dealerId);
     List<Invoice> findByJobCardId(Long jobCardId);
     List<Invoice> findByDealerIdOrderByInvoiceDateDesc(Long dealerId);
 
@@ -19,7 +22,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
     @Query("SELECT i FROM Invoice i WHERE i.dealerId = :dealerId AND (:from IS NULL OR i.invoiceDate >= :from) AND (:to IS NULL OR i.invoiceDate <= :to) ORDER BY i.invoiceDate DESC")
     List<Invoice> findByDealerIdAndDateRange(@Param("dealerId") Long dealerId, @Param("from") LocalDate from, @Param("to") LocalDate to);
-    boolean existsByInvoiceNumber(String invoiceNumber);
     long countByInvoiceDate(LocalDate date);
 
     @Query("SELECT COALESCE(SUM(i.grandTotal), 0) FROM Invoice i WHERE i.invoiceDate BETWEEN :start AND :end")

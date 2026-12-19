@@ -14,6 +14,11 @@ public interface TechnicianSalaryRepository extends JpaRepository<TechnicianSala
 
     List<TechnicianSalary> findByMonthAndYearOrderByTechnicianId(int month, int year);
 
+    @Query("SELECT s FROM TechnicianSalary s WHERE s.month = :month AND s.year = :year " +
+           "AND s.technician.id IN (SELECT a.technician.id FROM DealerTechnicianAssignment a WHERE a.dealerId = :dealerId) " +
+           "ORDER BY s.technician.id")
+    List<TechnicianSalary> findByMonthAndYearForDealer(@Param("month") int month, @Param("year") int year, @Param("dealerId") Long dealerId);
+
     Optional<TechnicianSalary> findByTechnicianIdAndMonthAndYear(Long technicianId, int month, int year);
 
     @Query("SELECT COALESCE(SUM(s.netPay), 0) FROM TechnicianSalary s WHERE s.status = 'PAID'")

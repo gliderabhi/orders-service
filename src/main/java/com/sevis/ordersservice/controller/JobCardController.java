@@ -10,6 +10,7 @@ import com.sevis.ordersservice.dto.response.JobCardDetailResponse;
 import com.sevis.ordersservice.dto.response.JobCardSummaryResponse;
 import com.sevis.ordersservice.service.InvoiceService;
 import com.sevis.ordersservice.service.JobCardService;
+import com.sevis.common.security.Caller;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
@@ -28,64 +29,78 @@ public class JobCardController {
 
     private final JobCardService  jobCardService;
     private final InvoiceService  invoiceService;
+    private final com.sevis.ordersservice.service.IdempotencyStore idempotency;
 
     @GetMapping
     public List<JobCardSummaryResponse> getAll(
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader,
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to
     ) {
-        Long dealerFilter = "ADMIN".equals(userRole) ? null
-                : "TECHNICIAN".equals(userRole) && dealerIdHeader != null ? dealerIdHeader
-                : userId;
-        java.time.LocalDate fromDate = (from != null && !from.isBlank()) ? java.time.LocalDate.parse(from) : null;
-        java.time.LocalDate toDate   = (to   != null && !to.isBlank())   ? java.time.LocalDate.parse(to)   : null;
-        return jobCardService.getAll(dealerFilter, fromDate, toDate);
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return jobCardService.getAll(caller.scope(), DateParams.parse("from", from), DateParams.parse("to", to));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<JobCardDetailResponse> getById(@PathVariable Long id) {
-        return ResponseEntity.ok(jobCardService.getById(id));
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return ResponseEntity.ok(jobCardService.getById(id, caller.scope()));
     }
 
     @PostMapping
-    public ResponseEntity<JobCardDetailResponse> create(
+    public ResponseEntity<String> create(
             @Valid @RequestBody CreateJobCardRequest request,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long dealerId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole
+            @RequestHeader(value = "Idempotency-Key", required = false) String idemKey
     ) {
-        if ("TECHNICIAN".equals(userRole)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        final Long tenantId = caller.tenantId();
+        try {
+            return ResponseEntity.status(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                    .body(idempotency.runJson(tenantId, "job-card-create", idemKey, () -> jobCardService.create(request, tenantId)));
+        } catch (com.sevis.ordersservice.service.IdempotencyStore.InFlight e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(jobCardService.create(request, dealerId));
     }
 
     @PatchMapping("/{id}/status")
     public ResponseEntity<JobCardDetailResponse> updateStatus(
             @PathVariable Long id,
-            @RequestParam String status,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0")    Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")     String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)      Long dealerIdHeader
+            @RequestParam String status
     ) {
-        Long dealerFilter = "ADMIN".equals(userRole) ? null
-                : "TECHNICIAN".equals(userRole) && dealerIdHeader != null ? dealerIdHeader
-                : userId;
-        return ResponseEntity.ok(jobCardService.updateStatus(id, status, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        String target = status == null ? "" : status.trim().toUpperCase();
+        if (caller.isStaff() && ("DELIVERED".equals(target) || "CLOSED".equals(target))) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Only management can deliver or close a job card");
+        }
+        return ResponseEntity.ok(jobCardService.updateStatus(id, status, caller.scope()));
     }
 
     // ── Download bill PDF ─────────────────────────────────────────────────────
 
     @GetMapping("/{id}/pdf")
     public ResponseEntity<byte[]> downloadPdf(@PathVariable Long id) {
-        byte[] pdf = jobCardService.generatePdf(id);
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        byte[] pdf = jobCardService.generatePdf(id, caller.scope());
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_PDF);
         headers.setContentDisposition(
                 ContentDisposition.attachment().filename("bill-" + id + ".pdf").build());
+        return ResponseEntity.ok().headers(headers).body(pdf);
+    }
+
+    @GetMapping("/{id}/proforma")
+    public ResponseEntity<byte[]> downloadProforma(@PathVariable Long id) {
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        byte[] pdf = invoiceService.generateProformaPdf(id, caller.scope());
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_PDF);
+        headers.setContentDisposition(
+                ContentDisposition.attachment().filename("proforma-" + id + ".pdf").build());
         return ResponseEntity.ok().headers(headers).body(pdf);
     }
 
@@ -95,10 +110,11 @@ public class JobCardController {
     public ResponseEntity<JobCardDetailResponse> updatePayment(
             @PathVariable Long id,
             @RequestParam String paymentType,
-            @RequestParam String paymentStatus,
-            @RequestHeader(value = "X-User-Id", defaultValue = "0") Long userId
+            @RequestParam String paymentStatus
     ) {
-        return ResponseEntity.ok(jobCardService.updatePayment(id, paymentType, paymentStatus, userId));
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(jobCardService.updatePayment(id, paymentType, paymentStatus, caller.scope()));
     }
 
     // ── Update tax/discount rates ──────────────────────────────────────────────
@@ -106,28 +122,20 @@ public class JobCardController {
     @PatchMapping("/{id}/billing")
     public ResponseEntity<JobCardDetailResponse> updateBilling(
             @PathVariable Long id,
-            @Valid @RequestBody BillingUpdateRequest req,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @Valid @RequestBody BillingUpdateRequest req
     ) {
-        if ("TECHNICIAN".equals(userRole)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        Long dealerFilter = "ADMIN".equals(userRole) ? null
-                : "TECHNICIAN".equals(userRole) && dealerIdHeader != null ? dealerIdHeader
-                : userId;
-        return ResponseEntity.ok(jobCardService.updateBilling(id, req, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(jobCardService.updateBilling(id, req, caller.scope()));
     }
 
     // ── Generate / update invoice from job card ───────────────────────────────
 
     @PostMapping("/{id}/invoice")
-    public ResponseEntity<InvoiceDetailResponse> generateInvoice(
-            @PathVariable Long id,
-            @RequestHeader(value = "X-User-Id", defaultValue = "0") Long dealerId
-    ) {
-        return ResponseEntity.ok(invoiceService.generateOrUpdateInvoice(id, dealerId));
+    public ResponseEntity<InvoiceDetailResponse> generateInvoice(@PathVariable Long id) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(invoiceService.generateOrUpdateInvoice(id, caller.scope()));
     }
 
     // ── Labour CRUD ───────────────────────────────────────────────────────────
@@ -135,27 +143,20 @@ public class JobCardController {
     @PostMapping("/{id}/labour")
     public ResponseEntity<JobCardDetailResponse> addLabour(
             @PathVariable Long id,
-            @RequestBody LabourItemRequest req,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @Valid @RequestBody LabourItemRequest req
     ) {
-        Long dealerFilter = "ADMIN".equals(userRole) ? null
-                : "TECHNICIAN".equals(userRole) && dealerIdHeader != null ? dealerIdHeader
-                : userId;
-        return ResponseEntity.ok(jobCardService.addLabour(id, req, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return ResponseEntity.ok(jobCardService.addLabour(id, req, caller.scope()));
     }
 
     @DeleteMapping("/{id}/labour/{labourId}")
     public ResponseEntity<JobCardDetailResponse> deleteLabour(
-            @PathVariable Long id, @PathVariable Long labourId,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @PathVariable Long id, @PathVariable Long labourId
     ) {
-        if ("TECHNICIAN".equals(userRole)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        Long dealerFilter = "ADMIN".equals(userRole) ? null : userId;
-        return ResponseEntity.ok(jobCardService.deleteLabour(id, labourId, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(jobCardService.deleteLabour(id, labourId, caller.scope()));
     }
 
     // ── Parts CRUD ────────────────────────────────────────────────────────────
@@ -163,27 +164,20 @@ public class JobCardController {
     @PostMapping("/{id}/parts")
     public ResponseEntity<JobCardDetailResponse> addPart(
             @PathVariable Long id,
-            @RequestBody PartItemRequest req,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @Valid @RequestBody PartItemRequest req
     ) {
-        Long dealerFilter = "ADMIN".equals(userRole) ? null
-                : "TECHNICIAN".equals(userRole) && dealerIdHeader != null ? dealerIdHeader
-                : userId;
-        return ResponseEntity.ok(jobCardService.addPart(id, req, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return ResponseEntity.ok(jobCardService.addPart(id, req, caller.scope()));
     }
 
     @DeleteMapping("/{id}/parts/{partId}")
     public ResponseEntity<JobCardDetailResponse> deletePart(
-            @PathVariable Long id, @PathVariable Long partId,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @PathVariable Long id, @PathVariable Long partId
     ) {
-        if ("TECHNICIAN".equals(userRole)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        Long dealerFilter = "ADMIN".equals(userRole) ? null : userId;
-        return ResponseEntity.ok(jobCardService.deletePart(id, partId, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(jobCardService.deletePart(id, partId, caller.scope()));
     }
 
     // ── Ancillary CRUD ────────────────────────────────────────────────────────
@@ -191,26 +185,19 @@ public class JobCardController {
     @PostMapping("/{id}/ancillary")
     public ResponseEntity<JobCardDetailResponse> addAncillary(
             @PathVariable Long id,
-            @RequestBody AncillaryItemRequest req,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @Valid @RequestBody AncillaryItemRequest req
     ) {
-        Long dealerFilter = "ADMIN".equals(userRole) ? null
-                : "TECHNICIAN".equals(userRole) && dealerIdHeader != null ? dealerIdHeader
-                : userId;
-        return ResponseEntity.ok(jobCardService.addAncillary(id, req, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return ResponseEntity.ok(jobCardService.addAncillary(id, req, caller.scope()));
     }
 
     @DeleteMapping("/{id}/ancillary/{ancId}")
     public ResponseEntity<JobCardDetailResponse> deleteAncillary(
-            @PathVariable Long id, @PathVariable Long ancId,
-            @RequestHeader(value = "X-User-Id",   defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "")  String userRole,
-            @RequestHeader(value = "X-Dealer-Id", required = false)   Long dealerIdHeader
+            @PathVariable Long id, @PathVariable Long ancId
     ) {
-        if ("TECHNICIAN".equals(userRole)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        Long dealerFilter = "ADMIN".equals(userRole) ? null : userId;
-        return ResponseEntity.ok(jobCardService.deleteAncillary(id, ancId, dealerFilter));
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(jobCardService.deleteAncillary(id, ancId, caller.scope()));
     }
 }

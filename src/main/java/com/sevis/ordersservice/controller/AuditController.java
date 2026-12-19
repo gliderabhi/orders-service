@@ -1,5 +1,6 @@
 package com.sevis.ordersservice.controller;
 
+import com.sevis.common.security.Caller;
 import com.sevis.ordersservice.dto.response.AuditSummaryResponse;
 import com.sevis.ordersservice.service.AuditService;
 import lombok.RequiredArgsConstructor;
@@ -13,10 +14,9 @@ public class AuditController {
     private final AuditService auditService;
 
     @GetMapping("/summary")
-    public AuditSummaryResponse getSummary(
-            @RequestHeader(value = "X-User-Id", defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "") String userRole) {
-        Long dealerId = "ADMIN".equals(userRole) ? null : userId;
-        return auditService.getSummary(dealerId);
+    public AuditSummaryResponse getSummary() {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return auditService.getSummary(caller.scope());
     }
 }

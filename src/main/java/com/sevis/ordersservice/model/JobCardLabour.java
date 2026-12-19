@@ -27,12 +27,17 @@ public class JobCardLabour {
     @JoinColumn(name = "technician_id")
     private Technician technician;
 
+    @Column(columnDefinition = "decimal(10,3)")
     private double quantity = 1.0;
+    @Column(columnDefinition = "decimal(14,2)")
     private double rate;
+    @Column(columnDefinition = "decimal(14,2)")
     private double amount;
 
     private String jobCode;
     private String hsnCode = "998714";
+    @Column(columnDefinition = "decimal(5,2)")
     private Double cgstRate;
+    @Column(columnDefinition = "decimal(5,2)")
     private Double sgstRate;
 }

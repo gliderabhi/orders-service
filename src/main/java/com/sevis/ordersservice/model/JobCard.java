@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Entity
-@Table(name = "job_cards")
+@Table(name = "job_cards", uniqueConstraints = @UniqueConstraint(name = "uk_job_cards_dealer_number", columnNames = {"dealer_id", "job_card_number"}))
 @Getter
 @Setter
 public class JobCard {
@@ -19,7 +19,10 @@ public class JobCard {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(unique = true, nullable = false)
+    @Version
+    private Long version;
+
+    @Column(nullable = false)
     private String jobCardNumber;
 
     private Long dealerId;
@@ -76,6 +79,7 @@ public class JobCard {
     private String preparedBy;
     private String placeOfSupply;
     private String paymentMethod;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double adjustments;
     private String warrantyExpired;
     private String nextServiceDate;
@@ -84,10 +88,17 @@ public class JobCard {
     private List<Invoice> invoices = new ArrayList<>();
 
     private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
 
     @PrePersist
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
+        this.updatedAt = this.createdAt;
         if (this.dateIn == null) this.dateIn = LocalDate.now();
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        this.updatedAt = LocalDateTime.now();
     }
 }

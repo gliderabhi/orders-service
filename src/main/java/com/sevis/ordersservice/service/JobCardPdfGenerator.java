@@ -141,7 +141,8 @@ public class JobCardPdfGenerator {
                 // ── Billing summary ────────────────────────────────────────────
                 JobCardBilling b = jc.getBilling();
                 if (b != null) {
-                    hline(cs, y, M, CW, 0.5f, LGRAY); y -= 16;
+                    y += 12;
+                    hline(cs, y, M, CW, 0.5f, LGRAY); y -= 12;
                     float tx = M + CW * 0.52f;
                     float tw = CW - (tx - M);
                     if (b.getLabourTotal()    > 0) { totRow(cs, reg,  tx, tw, y, "Labour Total:",     fv(b.getLabourTotal()));    y -= 18; }

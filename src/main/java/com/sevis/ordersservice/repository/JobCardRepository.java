@@ -1,7 +1,9 @@
 package com.sevis.ordersservice.repository;
 
 import com.sevis.ordersservice.model.JobCard;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -11,6 +13,11 @@ import java.util.List;
 import java.util.Optional;
 
 public interface JobCardRepository extends JpaRepository<JobCard, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT jc FROM JobCard jc WHERE jc.id = :id")
+    Optional<JobCard> findByIdForUpdate(@Param("id") Long id);
+
 
     @Query("SELECT jc FROM JobCard jc WHERE jc.externalJobCardNumber = :extNo")
     Optional<JobCard> findByExternalJobCardNumber(@Param("extNo") String extNo);
@@ -40,6 +47,15 @@ public interface JobCardRepository extends JpaRepository<JobCard, Long> {
     @Query("SELECT jc FROM JobCard jc LEFT JOIN FETCH jc.customer LEFT JOIN FETCH jc.vehicle " +
            "WHERE jc.vehicle.id = :vehicleId ORDER BY jc.dateIn DESC")
     List<JobCard> findByVehicleId(@Param("vehicleId") Long vehicleId);
+
+    @Query("SELECT jc FROM JobCard jc JOIN FETCH jc.vehicle v " +
+           "WHERE REPLACE(REPLACE(UPPER(v.regNumber), ' ', ''), '-', '') = :reg " +
+           "OR (:chassis <> '' AND UPPER(v.chassisNo) = :chassis) " +
+           "ORDER BY jc.dateIn DESC, jc.id DESC")
+    List<JobCard> findAcrossDealers(@Param("reg") String reg, @Param("chassis") String chassis);
+
+    @Query("SELECT COUNT(jc) > 0 FROM JobCard jc WHERE jc.vehicle.id = :vehicleId AND jc.dealerId = :dealerId")
+    boolean existsByVehicleIdAndDealerId(@Param("vehicleId") Long vehicleId, @Param("dealerId") Long dealerId);
 
     @Query("SELECT COUNT(jc) FROM JobCard jc WHERE jc.dateIn = :date")
     long countByDate(@Param("date") LocalDate date);

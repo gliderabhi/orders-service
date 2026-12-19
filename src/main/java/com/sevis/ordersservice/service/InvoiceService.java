@@ -1,6 +1,9 @@
 package com.sevis.ordersservice.service;
 
+import com.sevis.common.security.Caller;
 import com.sevis.ordersservice.dto.response.InvoiceDetailResponse;
+import com.sevis.ordersservice.dto.response.OutstandingResponse;
+import com.sevis.ordersservice.util.Money;
 import com.sevis.ordersservice.model.*;
 import com.sevis.ordersservice.repository.*;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +33,8 @@ public class InvoiceService {
     private final VehicleRepository     vehicleRepository;
     private final JobCardRepository     jobCardRepository;
     private final RestTemplate          restTemplate;
+    private final NumberSequenceService numberSequenceService;
+    private final PaymentRepository     paymentRepository;
 
     private static final String INVENTORY_DEDUCT_URL =
             "http://inventory-service/api/stock/deduct";
@@ -63,16 +68,17 @@ public class InvoiceService {
         }
 
         // Idempotent — return existing if already processed
-        if (invoiceRepository.existsByInvoiceNumber(parsed.invoiceNumber())) {
-            Invoice existing = invoiceRepository.findByInvoiceNumber(parsed.invoiceNumber()).get();
-            return new InvoiceDetailResponse(existing);
+        var existingInvoice = invoiceRepository.findByDealerIdAndInvoiceNumber(dealerId, parsed.invoiceNumber());
+        if (existingInvoice.isPresent()) {
+            return new InvoiceDetailResponse(existingInvoice.get());
         }
 
         // 1. Find or create customer
         Customer customer = null;
         if (parsed.customerPhone() != null && !parsed.customerPhone().isBlank()) {
-            customer = customerRepository.findByPhone(parsed.customerPhone()).orElseGet(() -> {
+            customer = customerRepository.findByDealerIdAndPhone(dealerId, parsed.customerPhone()).orElseGet(() -> {
                 Customer c = new Customer();
+                c.setDealerId(dealerId);
                 c.setPhone(parsed.customerPhone());
                 c.setName(parsed.customerName());
                 c.setAddress(buildAddress(parsed));
@@ -88,8 +94,9 @@ public class InvoiceService {
         Vehicle vehicle = null;
         if (parsed.vehicleRegNo() != null && !parsed.vehicleRegNo().isBlank()) {
             final Customer finalCustomer = customer;
-            vehicle = vehicleRepository.findByRegNumber(parsed.vehicleRegNo().toUpperCase()).orElseGet(() -> {
+            vehicle = vehicleRepository.findByDealerIdAndRegNumber(dealerId, parsed.vehicleRegNo().toUpperCase()).orElseGet(() -> {
                 Vehicle v = new Vehicle();
+                v.setDealerId(dealerId);
                 v.setRegNumber(parsed.vehicleRegNo().toUpperCase());
                 v.setModel(parsed.vehicleModel());
                 v.setChassisNo(parsed.chassisNo());
@@ -108,6 +115,9 @@ public class InvoiceService {
         if (parsed.originalJobCardNumber() != null) {
             jobCard = jobCardRepository.findByExternalJobCardNumber(parsed.originalJobCardNumber())
                     .orElseGet(() -> createJobCardFromInvoice(parsed, dealerId, finalCustomerForJc, finalVehicleForJc));
+            if (dealerId != null && !dealerId.equals(jobCard.getDealerId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Job card number already belongs to another dealer");
+            }
         } else {
             jobCard = createJobCardFromInvoice(parsed, dealerId, finalCustomerForJc, finalVehicleForJc);
         }
@@ -187,15 +197,17 @@ public class InvoiceService {
 
     // ── Fetch invoice by job card ─────────────────────────────────────────────
     @Transactional(readOnly = true)
-    public List<InvoiceDetailResponse> getByJobCard(Long jobCardId) {
-        return invoiceRepository.findByJobCardId(jobCardId)
-                .stream().map(InvoiceDetailResponse::new).toList();
+    public List<InvoiceDetailResponse> getByJobCard(Long jobCardId, Long dealerId) {
+        if (dealerId != null) {
+            jobCardRepository.findById(jobCardId).ifPresent(jc -> requireOwner(jc.getDealerId(), dealerId));
+        }
+        return invoiceRepository.findByJobCardId(jobCardId).stream()
+                .map(InvoiceDetailResponse::new).toList();
     }
 
     @Transactional(readOnly = true)
-    public InvoiceDetailResponse getById(Long id) {
-        Invoice inv = invoiceRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+    public InvoiceDetailResponse getById(Long id, Long dealerId) {
+        Invoice inv = findOwned(id, dealerId);
         inv.getLineItems().size(); // init lazy
         return new InvoiceDetailResponse(inv);
     }
@@ -203,9 +215,8 @@ public class InvoiceService {
     // ── Generate PDF ──────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
-    public byte[] generatePdf(Long id) {
-        Invoice inv = invoiceRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+    public byte[] generatePdf(Long id, Long dealerId) {
+        Invoice inv = findOwned(id, dealerId);
         inv.getLineItems().size();
         if (inv.getCustomer() != null) inv.getCustomer().getName();
         if (inv.getJobCard() != null) {
@@ -224,7 +235,8 @@ public class InvoiceService {
 
     @Transactional
     public void updateInvoiceIfExists(Long jobCardId, Long dealerId) {
-        if (!invoiceRepository.findByJobCardId(jobCardId).isEmpty()) {
+        List<Invoice> existing = invoiceRepository.findByJobCardId(jobCardId);
+        if (!existing.isEmpty() && !"CANCELLED".equals(existing.get(0).getStatus())) {
             generateOrUpdateInvoice(jobCardId, dealerId);
         }
     }
@@ -235,6 +247,7 @@ public class InvoiceService {
     public InvoiceDetailResponse generateOrUpdateInvoice(Long jobCardId, Long dealerId) {
         JobCard jc = jobCardRepository.findById(jobCardId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
+        requireOwner(jc.getDealerId(), dealerId);
 
         // Init all lazy collections we need
         jc.getLabourItems().size();
@@ -248,14 +261,13 @@ public class InvoiceService {
         List<Invoice> existing = invoiceRepository.findByJobCardId(jobCardId);
         Invoice invoice = existing.isEmpty() ? new Invoice() : existing.get(0);
         boolean isNew = invoice.getId() == null;
+        if (!isNew && "CANCELLED".equals(invoice.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Invoice is cancelled");
+        }
 
         if (isNew) {
-            // Generate invoice number: INV-YYYYMMDD-NNNN
             LocalDate today = LocalDate.now();
-            long seq = invoiceRepository.countByInvoiceDate(today) + 1;
-            String invNumber = String.format("INV-%s-%04d",
-                    today.format(DateTimeFormatter.ofPattern("yyyyMMdd")), seq);
-            invoice.setInvoiceNumber(invNumber);
+            invoice.setInvoiceNumber(numberSequenceService.nextInvoiceNumber(jc.getDealerId(), today));
             invoice.setInvoiceDate(today);
         } else {
             // Update date to today on re-generation if not previously set
@@ -266,9 +278,17 @@ public class InvoiceService {
             invoice.getLineItems().clear();
         }
 
+        populateFromJobCard(invoice, jc);
+
+        Invoice saved = invoiceRepository.save(invoice);
+        saved.getLineItems().size(); // ensure loaded for response
+        return new InvoiceDetailResponse(saved);
+    }
+
+    private void populateFromJobCard(Invoice invoice, JobCard jc) {
         invoice.setJobCard(jc);
         invoice.setCustomer(jc.getCustomer());
-        invoice.setDealerId(dealerId);
+        invoice.setDealerId(jc.getDealerId());
         invoice.setOriginalJobCardNumber(jc.getExternalJobCardNumber() != null ? jc.getExternalJobCardNumber() : jc.getJobCardNumber());
         invoice.setJobCardDate(jc.getDateIn());
         invoice.setServiceType(jc.getServiceType());
@@ -319,23 +339,20 @@ public class InvoiceService {
             li.setDiscountAmount(0.0);
 
             double taxable = base;
-            if ("885101990315".equals(p.getPartNumber()) || (p.getDescription() != null && p.getDescription().toUpperCase().contains("EXCHANGE"))) {
-                taxable = 192878.81;
-            }
             li.setTaxableAmount(taxable);
 
             double cRate = p.getCgstRate() != null ? p.getCgstRate() : cgstRate;
             double sRate = p.getSgstRate() != null ? p.getSgstRate() : sgstRate;
-            double cAmt = Math.round(taxable * cRate / 100.0 * 100.0) / 100.0;
-            double sAmt = Math.round(taxable * sRate / 100.0 * 100.0) / 100.0;
+            double cAmt = Money.round(taxable * cRate / 100.0);
+            double sAmt = Money.round(taxable * sRate / 100.0);
             li.setCgstRate(cRate);
             li.setCgstAmount(cAmt);
             li.setSgstRate(sRate);
             li.setSgstAmount(sAmt);
-            li.setTotalAmount(Math.round((taxable + cAmt + sAmt) * 100.0) / 100.0);
-            partsTaxable += taxable;
-            cgstTotal += cAmt;
-            sgstTotal += sAmt;
+            li.setTotalAmount(Money.round((taxable + cAmt + sAmt)));
+            partsTaxable = Money.add(partsTaxable, taxable);
+            cgstTotal = Money.add(cgstTotal, cAmt);
+            sgstTotal = Money.add(sgstTotal, sAmt);
             invoice.getLineItems().add(li);
         }
 
@@ -356,16 +373,16 @@ public class InvoiceService {
             li.setTaxableAmount(base);
             double cRate = l.getCgstRate() != null ? l.getCgstRate() : cgstRate;
             double sRate = l.getSgstRate() != null ? l.getSgstRate() : sgstRate;
-            double cAmt = Math.round(base * cRate / 100.0 * 100.0) / 100.0;
-            double sAmt = Math.round(base * sRate / 100.0 * 100.0) / 100.0;
+            double cAmt = Money.round(base * cRate / 100.0);
+            double sAmt = Money.round(base * sRate / 100.0);
             li.setCgstRate(cRate);
             li.setCgstAmount(cAmt);
             li.setSgstRate(sRate);
             li.setSgstAmount(sAmt);
-            li.setTotalAmount(Math.round((base + cAmt + sAmt) * 100.0) / 100.0);
-            labourTaxable += base;
-            cgstTotal += cAmt;
-            sgstTotal += sAmt;
+            li.setTotalAmount(Money.round((base + cAmt + sAmt)));
+            labourTaxable = Money.add(labourTaxable, base);
+            cgstTotal = Money.add(cgstTotal, cAmt);
+            sgstTotal = Money.add(sgstTotal, sAmt);
             invoice.getLineItems().add(li);
         }
 
@@ -381,14 +398,14 @@ public class InvoiceService {
             li.setBaseAmount(a.getAmount());
             li.setDiscountAmount(0.0);
             li.setTaxableAmount(a.getAmount());
-            double cAmt = Math.round(a.getAmount() * cgstRate / 100.0 * 100.0) / 100.0;
-            double sAmt = Math.round(a.getAmount() * sgstRate / 100.0 * 100.0) / 100.0;
+            double cAmt = Money.round(a.getAmount() * cgstRate / 100.0);
+            double sAmt = Money.round(a.getAmount() * sgstRate / 100.0);
             li.setCgstRate(cgstRate);
             li.setCgstAmount(cAmt);
             li.setSgstRate(sgstRate);
             li.setSgstAmount(sAmt);
-            li.setTotalAmount(Math.round((a.getAmount() + cAmt + sAmt) * 100.0) / 100.0);
-            cgstTotal += cAmt;
+            li.setTotalAmount(Money.round((a.getAmount() + cAmt + sAmt)));
+            cgstTotal = Money.add(cgstTotal, cAmt);
             sgstTotal += sAmt;
             invoice.getLineItems().add(li);
         }
@@ -398,24 +415,144 @@ public class InvoiceService {
         invoice.setCgstAmount(cgstTotal);
         invoice.setSgstAmount(sgstTotal);
         invoice.setIgstAmount(0.0);
-        invoice.setTotalTaxAmount(cgstTotal + sgstTotal);
-        double gross = partsTaxable + labourTaxable + cgstTotal + sgstTotal;
+        invoice.setTotalTaxAmount(Money.add(cgstTotal, sgstTotal));
+        double gross = Money.add(partsTaxable, labourTaxable, cgstTotal, sgstTotal);
         double adj = invoice.getAdjustments() != null ? invoice.getAdjustments() : 0.0;
-        invoice.setGrandTotal(gross + adj);
+        invoice.setGrandTotal(Money.add(gross, adj));
+    }
 
-        Invoice saved = invoiceRepository.save(invoice);
-        saved.getLineItems().size(); // ensure loaded for response
-        return new InvoiceDetailResponse(saved);
+    @Transactional(readOnly = true)
+    public byte[] generateProformaPdf(Long jobCardId, Long dealerId) {
+        JobCard jc = jobCardRepository.findById(jobCardId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
+        requireOwner(jc.getDealerId(), dealerId);
+        jc.getLabourItems().size();
+        jc.getParts().size();
+        jc.getAncillaryItems().size();
+        if (jc.getCustomer() != null) jc.getCustomer().getName();
+        if (jc.getVehicle() != null) jc.getVehicle().getRegNumber();
+        jc.getBilling();
+
+        Invoice draft = new Invoice();
+        populateFromJobCard(draft, jc);
+        try {
+            return ProformaPdfGenerator.generate(draft, LocalDate.now());
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Failed to generate proforma: " + e.getMessage());
+        }
+    }
+
+
+    // ── Payments / outstanding / cancel ───────────────────────────────────────
+
+    @Transactional
+    public InvoiceDetailResponse recordPayment(Long invoiceId, double amount, String mode, String reference, Long dealerId) {
+        Invoice inv = findOwned(invoiceId, dealerId);
+        if ("CANCELLED".equals(inv.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Invoice is cancelled");
+        }
+        if (amount <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount must be greater than 0");
+        }
+        double due = Money.subtract(inv.getGrandTotal() != null ? inv.getGrandTotal() : 0.0, paymentRepository.sumByInvoiceId(invoiceId));
+        if (amount > due + 0.005) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment exceeds outstanding balance of " + due);
+        }
+        Payment p = new Payment();
+        p.setInvoiceId(invoiceId);
+        p.setDealerId(inv.getJobCard() != null && inv.getJobCard().getDealerId() != null ? inv.getJobCard().getDealerId() : inv.getDealerId());
+        p.setAmount(Money.round(amount));
+        p.setMode(mode == null || mode.isBlank() ? "CASH" : mode.trim().toUpperCase());
+        p.setReference(reference);
+        p.setCreatedBy(currentUserId());
+        paymentRepository.save(p);
+        inv.getLineItems().size();
+        return new InvoiceDetailResponse(inv);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Payment> payments(Long invoiceId, Long dealerId) {
+        findOwned(invoiceId, dealerId);
+        return paymentRepository.findByInvoiceIdOrderByPaidAtAsc(invoiceId);
+    }
+
+    @Transactional(readOnly = true)
+    public OutstandingResponse outstanding(Long dealerId) {
+        List<Invoice> invoices = invoiceRepository.findOpenForOutstanding(dealerId);
+        java.util.Map<Long, Double> paid = new java.util.HashMap<>();
+        if (!invoices.isEmpty()) {
+            for (Object[] row : paymentRepository.sumByInvoiceIds(invoices.stream().map(Invoice::getId).toList())) {
+                paid.put((Long) row[0], ((Number) row[1]).doubleValue());
+            }
+        }
+        List<OutstandingResponse.Item> items = new ArrayList<>();
+        double total = 0;
+        LocalDate today = LocalDate.now();
+        for (Invoice inv : invoices) {
+            double grand = inv.getGrandTotal() != null ? inv.getGrandTotal() : 0.0;
+            double received = paid.getOrDefault(inv.getId(), 0.0);
+            if (received == 0.0 && inv.getJobCard() != null && inv.getJobCard().getBilling() != null
+                    && "PAID".equalsIgnoreCase(inv.getJobCard().getBilling().getPaymentStatus())) {
+                received = grand;
+            }
+            double balance = Money.subtract(grand, received);
+            if (balance <= 0.005) continue;
+            total = Money.add(total, balance);
+            Customer c = inv.getCustomer();
+            long age = inv.getInvoiceDate() != null ? java.time.temporal.ChronoUnit.DAYS.between(inv.getInvoiceDate(), today) : 0;
+            items.add(new OutstandingResponse.Item(inv.getId(), inv.getInvoiceNumber(),
+                    inv.getJobCard() != null ? inv.getJobCard().getId() : null,
+                    c != null ? c.getName() : null, c != null ? c.getPhone() : null,
+                    inv.getVehicleRegNo(), inv.getInvoiceDate(), grand, Money.round(received), balance, age));
+        }
+        return new OutstandingResponse(total, items.size(), items);
+    }
+
+    @Transactional
+    public InvoiceDetailResponse cancel(Long invoiceId, String reason, Long dealerId) {
+        Invoice inv = findOwned(invoiceId, dealerId);
+        if ("CANCELLED".equals(inv.getStatus())) return new InvoiceDetailResponse(inv);
+        if (paymentRepository.sumByInvoiceId(invoiceId) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Invoice has payments recorded and cannot be cancelled");
+        }
+        inv.setStatus("CANCELLED");
+        inv.setCancelledAt(LocalDateTime.now());
+        inv.setCancelReason(reason != null && reason.length() > 500 ? reason.substring(0, 500) : reason);
+        inv.getLineItems().size();
+        return new InvoiceDetailResponse(inv);
+    }
+
+    private static Long currentUserId() {
+        try {
+            return Caller.current().userId();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    private Invoice findOwned(Long id, Long dealerId) {
+        Invoice inv = invoiceRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+        requireOwner(inv.getJobCard() != null && inv.getJobCard().getDealerId() != null
+                ? inv.getJobCard().getDealerId() : inv.getDealerId(), dealerId);
+        return inv;
+    }
+
+    private static void requireOwner(Long ownerDealerId, Long dealerId) {
+        if (dealerId != null && !dealerId.equals(ownerDealerId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+    }
 
     private JobCard createJobCardFromInvoice(
             InvoicePdfParser.ParsedInvoice parsed, Long dealerId,
             Customer customer, Vehicle vehicle) {
 
         JobCard jc = new JobCard();
-        jc.setJobCardNumber(generateJobCardNumber());
+        jc.setJobCardNumber(numberSequenceService.nextJobCardNumber(dealerId, LocalDate.now()));
         jc.setExternalJobCardNumber(parsed.originalJobCardNumber());
         jc.setDealerId(dealerId);
         jc.setCustomer(customer);
@@ -426,13 +563,6 @@ public class InvoiceService {
         jc.setDateIn(parsed.jobCardDate() != null ? parsed.jobCardDate() : LocalDate.now());
         jc.setDateOut(parsed.invoiceDate() != null ? parsed.invoiceDate() : LocalDate.now());
         return jobCardRepository.save(jc);
-    }
-
-    private String generateJobCardNumber() {
-        LocalDate today = LocalDate.now();
-        long count = jobCardRepository.countByDate(today);
-        return String.format("JC-%s-%04d",
-                today.format(DateTimeFormatter.ofPattern("yyyyMMdd")), count + 1);
     }
 
     private String normalizeServiceType(String raw) {
@@ -468,6 +598,8 @@ public class InvoiceService {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("X-User-Id", String.valueOf(dealerId));
+        headers.set("X-User-Role", "DEALER");
+        headers.set("X-Dealer-Id", String.valueOf(dealerId));
         HttpEntity<List<Map<String, Object>>> request = new HttpEntity<>(deductions, headers);
 
         try {

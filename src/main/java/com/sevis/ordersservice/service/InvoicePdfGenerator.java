@@ -1249,7 +1249,7 @@ public class InvoicePdfGenerator {
         "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"
     };
 
-    private static String toWords(double amount) {
+    static String toWords(double amount) {
         long rupees = (long) Math.floor(amount);
         String result = "Rupees " + convert(rupees);
         return result + " Only.";

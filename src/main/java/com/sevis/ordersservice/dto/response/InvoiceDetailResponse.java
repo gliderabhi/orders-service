@@ -12,6 +12,7 @@ public class InvoiceDetailResponse {
 
     private final Long id;
     private final String invoiceNumber;
+    private final String status;
     private final String invoiceDate;
     private final String originalJobCardNumber;
     private final String jobCardDate;
@@ -35,6 +36,7 @@ public class InvoiceDetailResponse {
     public InvoiceDetailResponse(Invoice inv) {
         this.id                      = inv.getId();
         this.invoiceNumber           = inv.getInvoiceNumber();
+        this.status                  = inv.getStatus();
         this.invoiceDate             = inv.getInvoiceDate()    != null ? inv.getInvoiceDate().toString()    : null;
         this.originalJobCardNumber   = inv.getOriginalJobCardNumber();
         this.jobCardDate             = inv.getJobCardDate()    != null ? inv.getJobCardDate().toString()    : null;

@@ -16,6 +16,8 @@ public interface DealerTechnicianAssignmentRepository extends JpaRepository<Deal
 
     List<DealerTechnicianAssignment> findByDealerId(Long dealerId);
 
+    boolean existsByTechnicianIdAndDealerId(Long technicianId, Long dealerId);
+
     @Query("SELECT a FROM DealerTechnicianAssignment a WHERE a.technician.id = :technicianId AND a.active = true")
     Optional<DealerTechnicianAssignment> findActiveByTechnicianId(@Param("technicianId") Long technicianId);
 }

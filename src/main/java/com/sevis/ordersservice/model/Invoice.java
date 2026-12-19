@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Entity
-@Table(name = "invoices")
+@Table(name = "invoices", uniqueConstraints = @UniqueConstraint(name = "uk_invoices_dealer_number", columnNames = {"dealer_id", "invoice_number"}))
 @Getter
 @Setter
 public class Invoice {
@@ -34,6 +34,14 @@ public class Invoice {
     private Customer customer;
 
     private Long dealerId;
+
+    @Column(nullable = false)
+    private String status = "ACTIVE";
+
+    private LocalDateTime cancelledAt;
+
+    @Column(length = 500)
+    private String cancelReason;
     private String dealerGstin;
     private String dealerPan;
     private String dealerName;
@@ -56,13 +64,21 @@ public class Invoice {
     private String nextServiceDate;
     private String warrantyExpired;
 
+    @Column(columnDefinition = "decimal(14,2)")
     private Double partsNetTaxableAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double labourTaxableAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double totalTaxAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double cgstAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double sgstAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double igstAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double grandTotal;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double adjustments;
 
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)

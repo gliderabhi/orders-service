@@ -21,5 +21,6 @@ public class JobCardAncillary {
     @Column(nullable = false)
     private String description;
 
+    @Column(columnDefinition = "decimal(14,2)")
     private double amount;
 }

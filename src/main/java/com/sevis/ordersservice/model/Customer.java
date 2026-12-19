@@ -7,7 +7,7 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "customers")
+@Table(name = "customers", uniqueConstraints = @UniqueConstraint(name = "uk_customers_dealer_phone", columnNames = {"dealer_id", "phone"}))
 @Getter
 @Setter
 public class Customer {
@@ -19,7 +19,10 @@ public class Customer {
     @Column(nullable = false)
     private String name;
 
-    @Column(unique = true, nullable = false)
+    @Column(name = "dealer_id")
+    private Long dealerId;
+
+    @Column(nullable = false)
     private String phone;
 
     private String email;

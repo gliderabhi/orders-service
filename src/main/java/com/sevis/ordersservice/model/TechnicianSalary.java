@@ -27,9 +27,13 @@ public class TechnicianSalary {
     @Column(name = "salary_year", nullable = false)
     private int year;
 
+    @Column(columnDefinition = "decimal(14,2)")
     private double baseSalary;
+    @Column(columnDefinition = "decimal(14,2)")
     private double bonus;
+    @Column(columnDefinition = "decimal(14,2)")
     private double deductions;
+    @Column(columnDefinition = "decimal(14,2)")
     private double netPay; // computed: baseSalary + bonus - deductions
 
     private String status = "PENDING"; // PENDING, PAID

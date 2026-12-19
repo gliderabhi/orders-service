@@ -26,12 +26,20 @@ public class JobCardPart {
 
     private String partType = "OEM";  // OEM, AM, DEALER_SUPPLY
 
+    @Column(columnDefinition = "decimal(10,3)")
     private double quantity = 1.0;
+    @Column(columnDefinition = "decimal(14,2)")
     private double unitPrice;
+    @Column(columnDefinition = "decimal(14,2)")
     private double totalPrice;
 
     private String hsnCode;
     private String uom = "Each";
+    @Column(columnDefinition = "decimal(5,2)")
     private Double cgstRate;
+    @Column(columnDefinition = "decimal(5,2)")
     private Double sgstRate;
+
+    @Column(name = "stock_ref_key", length = 64)
+    private String stockRefKey;
 }

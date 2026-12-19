@@ -6,7 +6,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 @Entity
-@Table(name = "vehicles")
+@Table(name = "vehicles", uniqueConstraints = @UniqueConstraint(name = "uk_vehicles_dealer_reg", columnNames = {"dealer_id", "reg_number"}))
 @Getter
 @Setter
 public class Vehicle {
@@ -15,7 +15,10 @@ public class Vehicle {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(unique = true, nullable = false)
+    @Column(name = "dealer_id")
+    private Long dealerId;
+
+    @Column(nullable = false)
     private String regNumber;
 
     private String make;

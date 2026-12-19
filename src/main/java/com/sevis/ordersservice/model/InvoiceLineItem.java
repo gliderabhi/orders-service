@@ -27,14 +27,24 @@ public class InvoiceLineItem {
 
     private String type;   // FREESERVICE, LABOUR, PARTS, REPLACEMENT, INSPECTION
     private String uom;
+    @Column(columnDefinition = "decimal(10,3)")
     private Double quantity;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double rate;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double baseAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double discountAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double taxableAmount;
+    @Column(columnDefinition = "decimal(5,2)")
     private Double cgstRate;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double cgstAmount;
+    @Column(columnDefinition = "decimal(5,2)")
     private Double sgstRate;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double sgstAmount;
+    @Column(columnDefinition = "decimal(14,2)")
     private Double totalAmount;
 }

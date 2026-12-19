@@ -1,6 +1,12 @@
 package com.sevis.ordersservice.controller;
 
+import com.sevis.common.security.Caller;
+import com.sevis.ordersservice.dto.request.CancelInvoiceRequest;
+import com.sevis.ordersservice.dto.request.PaymentRequest;
 import com.sevis.ordersservice.dto.response.InvoiceDetailResponse;
+import com.sevis.ordersservice.dto.response.OutstandingResponse;
+import com.sevis.ordersservice.model.Payment;
+import jakarta.validation.Valid;
 import com.sevis.ordersservice.service.InvoiceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
@@ -22,37 +28,69 @@ public class InvoiceController {
 
     @GetMapping
     public List<InvoiceDetailResponse> getAll(
-            @RequestHeader(value = "X-User-Id", defaultValue = "0") Long userId,
-            @RequestHeader(value = "X-User-Role", defaultValue = "") String userRole,
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to) {
-        Long dealerId = "ADMIN".equals(userRole) ? null : userId;
-        LocalDate fromDate = from != null ? LocalDate.parse(from) : null;
-        LocalDate toDate   = to   != null ? LocalDate.parse(to)   : null;
-        return invoiceService.getAll(dealerId, fromDate, toDate);
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return invoiceService.getAll(caller.scope(), DateParams.parse("from", from), DateParams.parse("to", to));
     }
 
     @PostMapping("/upload")
     public ResponseEntity<InvoiceDetailResponse> upload(
-            @RequestBody byte[] pdfBytes,
-            @RequestHeader(value = "X-User-Id", defaultValue = "0") Long dealerId) {
+            @RequestBody byte[] pdfBytes) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(invoiceService.uploadPdf(pdfBytes, dealerId));
+                .body(invoiceService.uploadPdf(pdfBytes, caller.tenantId()));
+    }
+
+    @GetMapping("/outstanding")
+    public OutstandingResponse outstanding() {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return invoiceService.outstanding(caller.scope());
+    }
+
+    @PostMapping("/{id}/payments")
+    public InvoiceDetailResponse addPayment(@PathVariable Long id, @Valid @RequestBody PaymentRequest req) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return invoiceService.recordPayment(id, req.getAmount(), req.getMode(), req.getReference(), caller.scope());
+    }
+
+    @GetMapping("/{id}/payments")
+    public List<Payment> payments(@PathVariable Long id) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return invoiceService.payments(id, caller.scope());
+    }
+
+    @PostMapping("/{id}/cancel")
+    public InvoiceDetailResponse cancel(@PathVariable Long id, @Valid @RequestBody(required = false) CancelInvoiceRequest req) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return invoiceService.cancel(id, req != null ? req.getReason() : null, caller.scope());
     }
 
     @GetMapping("/job-card/{jobCardId}")
     public List<InvoiceDetailResponse> getByJobCard(@PathVariable Long jobCardId) {
-        return invoiceService.getByJobCard(jobCardId);
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return invoiceService.getByJobCard(jobCardId, caller.scope());
     }
 
     @GetMapping("/{id}")
     public InvoiceDetailResponse getById(@PathVariable Long id) {
-        return invoiceService.getById(id);
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        return invoiceService.getById(id, caller.scope());
     }
 
     @GetMapping("/{id}/pdf")
     public ResponseEntity<byte[]> downloadPdf(@PathVariable Long id) {
-        byte[] pdf = invoiceService.generatePdf(id);
+        Caller caller = Caller.current();
+        caller.requireWorkshopUser();
+        byte[] pdf = invoiceService.generatePdf(id, caller.scope());
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_PDF);
         headers.setContentDisposition(
@@ -62,6 +100,7 @@ public class InvoiceController {
 
     @GetMapping("/test-multi/pdf")
     public ResponseEntity<byte[]> testMultiPdf() throws java.io.IOException {
+        if (!Caller.current().isAdmin()) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
         com.sevis.ordersservice.model.Invoice inv = com.sevis.ordersservice.service.InvoicePdfGenerator.createSampleMultiInvoice();
         byte[] pdf = com.sevis.ordersservice.service.InvoicePdfGenerator.generate(inv);
         HttpHeaders headers = new HttpHeaders();

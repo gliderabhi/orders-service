@@ -14,20 +14,20 @@ import com.sevis.ordersservice.repository.TechnicianRepository;
 import com.sevis.ordersservice.repository.VehicleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
+import com.sevis.common.security.Caller;
+import com.sevis.ordersservice.repository.JobCardStatusHistoryRepository;
+import com.sevis.ordersservice.util.Money;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Map;
+import java.util.UUID;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -41,15 +41,15 @@ public class JobCardService {
     private final VehicleRepository    vehicleRepository;
     private final TechnicianRepository technicianRepository;
     private final InvoiceService       invoiceService;
-    private final RestTemplate         restTemplate;
-
-    private static final String STOCK_DEDUCT_URL  = "http://inventory-service/api/stock/deduct";
-    private static final String STOCK_RESTORE_URL = "http://inventory-service/api/stock/restore";
+    private final NumberSequenceService numberSequenceService;
+    private final StockClient          stockClient;
+    private final JobCardStatusHistoryRepository statusHistoryRepository;
+    private final TransactionTemplate  tx;
 
     private static final List<String> VALID_SERVICE_TYPES =
             List.of("PERIODIC_SERVICE", "RUNNING_REPAIR", "BODYWORK", "INSPECTION", "ACCIDENTAL", "WARRANTY", "E BREAKDOWN", "E_BREAKDOWN", "BREAKDOWN");
     private static final List<String> VALID_STATUSES =
-            List.of("OPEN", "IN_PROGRESS", "READY", "DELIVERED", "CLOSED");
+            List.of("OPEN", "IN_PROGRESS", "QUALITY_CHECK", "READY", "DELIVERED", "CLOSED");
 
     // ── List ──────────────────────────────────────────────────────────────────
 
@@ -72,9 +72,8 @@ public class JobCardService {
     // ── Detail ────────────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
-    public JobCardDetailResponse getById(Long id) {
-        JobCard jc = jobCardRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
+    public JobCardDetailResponse getById(Long id, Long dealerId) {
+        JobCard jc = findOwned(id, dealerId);
         // Force-init each lazy collection separately — avoids MultipleBagFetchException
         jc.getCustomer().getName();
         jc.getVehicle().getRegNumber();
@@ -100,9 +99,10 @@ public class JobCardService {
         }
 
         // 1. Find or create customer
-        Customer customer = customerRepository.findByPhone(req.getCustomer().getPhone())
+        Customer customer = customerRepository.findByDealerIdAndPhone(dealerId, req.getCustomer().getPhone())
                 .orElseGet(() -> {
                     Customer c = new Customer();
+                    c.setDealerId(dealerId);
                     c.setPhone(req.getCustomer().getPhone());
                     c.setName(req.getCustomer().getName());
                     c.setEmail(req.getCustomer().getEmail());
@@ -128,9 +128,10 @@ public class JobCardService {
         if (req.getCustomer().getLoyaltyTier() != null) customer.setLoyaltyTier(req.getCustomer().getLoyaltyTier());
 
         // 2. Find or create vehicle
-        Vehicle vehicle = vehicleRepository.findByRegNumber(req.getVehicle().getRegNumber().toUpperCase())
+        Vehicle vehicle = vehicleRepository.findByDealerIdAndRegNumber(dealerId, req.getVehicle().getRegNumber().toUpperCase())
                 .orElseGet(() -> {
                     Vehicle v = new Vehicle();
+                    v.setDealerId(dealerId);
                     v.setRegNumber(req.getVehicle().getRegNumber().toUpperCase());
                     v.setMake(req.getVehicle().getMake());
                     v.setModel(req.getVehicle().getModel());
@@ -146,7 +147,7 @@ public class JobCardService {
 
         // 3. Build job card
         JobCard jc = new JobCard();
-        jc.setJobCardNumber(generateJobCardNumber());
+        jc.setJobCardNumber(numberSequenceService.nextJobCardNumber(dealerId, LocalDate.now()));
         jc.setDealerId(dealerId);
         jc.setCustomer(customer);
         jc.setVehicle(vehicle);
@@ -186,9 +187,9 @@ public class JobCardService {
             if (item.getHsnCode() != null) l.setHsnCode(item.getHsnCode());
             l.setCgstRate(item.getCgstRate());
             l.setSgstRate(item.getSgstRate());
-            double amount = item.getQuantity() * item.getRate();
+            double amount = Money.multiply(item.getQuantity(), item.getRate());
             l.setAmount(amount);
-            labourTotal += amount;
+            labourTotal = Money.add(labourTotal, amount);
             jc.getLabourItems().add(l);
         }
 
@@ -206,9 +207,9 @@ public class JobCardService {
             p.setSgstRate(part.getSgstRate());
             p.setQuantity(part.getQuantity());
             p.setUnitPrice(part.getUnitPrice());
-            double total = part.getQuantity() * part.getUnitPrice();
+            double total = Money.multiply(part.getQuantity(), part.getUnitPrice());
             p.setTotalPrice(total);
-            partsTotal += total;
+            partsTotal = Money.add(partsTotal, total);
             jc.getParts().add(p);
         }
 
@@ -219,7 +220,7 @@ public class JobCardService {
             a.setJobCard(jc);
             a.setDescription(anc.getDescription());
             a.setAmount(anc.getAmount());
-            ancillaryTotal += anc.getAmount();
+            ancillaryTotal = Money.add(ancillaryTotal, anc.getAmount());
             jc.getAncillaryItems().add(a);
         }
 
@@ -249,13 +250,13 @@ public class JobCardService {
                 ? req.getBilling()
                 : new CreateJobCardRequest.BillingData();
 
-        double subTotal     = labourTotal + partsTotal + ancillaryTotal;
-        double taxable      = subTotal - bd.getDiscount();
-        double cgstAmt      = taxable * bd.getCgstRate() / 100;
-        double sgstAmt      = taxable * bd.getSgstRate() / 100;
-        double igstAmt      = taxable * bd.getIgstRate() / 100;
-        double grandTotal   = taxable + cgstAmt + sgstAmt + igstAmt;
-        double balanceDue   = grandTotal - bd.getAdvanceAmount();
+        double subTotal     = Money.add(labourTotal, partsTotal, ancillaryTotal);
+        double taxable      = Money.subtract(subTotal, bd.getDiscount());
+        double cgstAmt      = Money.percent(taxable, bd.getCgstRate());
+        double sgstAmt      = Money.percent(taxable, bd.getSgstRate());
+        double igstAmt      = Money.percent(taxable, bd.getIgstRate());
+        double grandTotal   = Money.add(taxable, cgstAmt, sgstAmt, igstAmt);
+        double balanceDue   = Money.subtract(grandTotal, bd.getAdvanceAmount());
 
         JobCardBilling billing = new JobCardBilling();
         billing.setJobCard(jc);
@@ -279,6 +280,7 @@ public class JobCardService {
 
         // 9. Save (cascade persists children)
         JobCard saved = jobCardRepository.save(jc);
+        recordStatus(saved.getId(), null, "OPEN");
         return new JobCardDetailResponse(saved);
     }
 
@@ -291,24 +293,22 @@ public class JobCardService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Invalid status. Must be one of: " + VALID_STATUSES);
         }
-        JobCard jc = jobCardRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
-        if (dealerId != null && !jc.getDealerId().equals(dealerId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
-        }
+        JobCard jc = findOwned(id, dealerId);
         if ("DELIVERED".equals(newStatus) || "CLOSED".equals(newStatus)) {
             jc.setDateOut(LocalDate.now());
         }
+        String previous = jc.getStatus();
         jc.setStatus(newStatus);
-        return new JobCardDetailResponse(jobCardRepository.save(jc));
+        JobCard saved = jobCardRepository.save(jc);
+        if (!newStatus.equals(previous)) recordStatus(saved.getId(), previous, newStatus);
+        return new JobCardDetailResponse(saved);
     }
 
     // ── Update payment ────────────────────────────────────────────────────────
 
     @Transactional
     public JobCardDetailResponse updatePayment(Long id, String paymentType, String paymentStatus, Long dealerId) {
-        JobCard jc = jobCardRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
+        JobCard jc = findOwned(id, dealerId);
         if (!"CLOSED".equals(jc.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Payment can only be recorded for CLOSED job cards");
@@ -326,11 +326,7 @@ public class JobCardService {
 
         // Auto-generate invoice when marked as PAID
         if ("PAID".equalsIgnoreCase(paymentStatus)) {
-            try {
-                invoiceService.generateOrUpdateInvoice(id, dealerId != null ? dealerId : 0L);
-            } catch (Exception e) {
-                log.warn("Invoice generation failed for job card {}: {}", id, e.getMessage());
-            }
+            invoiceService.generateOrUpdateInvoice(id, dealerId);
         }
 
         // Re-fetch with all collections for response
@@ -369,9 +365,8 @@ public class JobCardService {
     // ── Generate PDF bill ─────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
-    public byte[] generatePdf(Long id) {
-        JobCard jc = jobCardRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
+    public byte[] generatePdf(Long id, Long dealerId) {
+        JobCard jc = findOwned(id, dealerId);
         jc.getCustomer().getName();
         jc.getVehicle().getRegNumber();
         jc.getLabourItems().size();
@@ -400,7 +395,7 @@ public class JobCardService {
         }
         l.setQuantity(req.getQuantity());
         l.setRate(req.getRate());
-        l.setAmount(req.getQuantity() * req.getRate());
+        l.setAmount(Money.multiply(req.getQuantity(), req.getRate()));
         jc.getLabourItems().add(l);
         recalcBilling(jc);
         JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
@@ -420,35 +415,62 @@ public class JobCardService {
 
     // ── Add / delete parts ────────────────────────────────────────────────────
 
-    @Transactional
     public JobCardDetailResponse addPart(Long id, PartItemRequest req, Long dealerId) {
-        JobCard jc = getForUpdate(id, dealerId);
-        JobCardPart p = new JobCardPart();
-        p.setJobCard(jc);
-        p.setPartNumber(req.getPartNumber());
-        p.setDescription(req.getDescription());
-        p.setPartType(req.getPartType() != null ? req.getPartType().toUpperCase() : "OEM");
-        p.setQuantity(req.getQuantity());
-        p.setUnitPrice(req.getUnitPrice());
-        p.setTotalPrice(req.getQuantity() * req.getUnitPrice());
-        jc.getParts().add(p);
-        recalcBilling(jc);
-        JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
-        deductStock(jc.getDealerId(), req.getPartNumber(), req.getQuantity());
-        invoiceService.updateInvoiceIfExists(id, jc.getDealerId());
-        return saved;
+        Long owner = tx.execute(status -> findOwned(id, dealerId).getDealerId());
+        String refKey = StockClient.KEY_PREFIX + UUID.randomUUID();
+        boolean tracked = false;
+        boolean hasSku = req.getPartNumber() != null && !req.getPartNumber().isBlank();
+        if (hasSku) {
+            tracked = stockClient.deduct(owner, req.getPartNumber(), req.getQuantity(), refKey);
+        }
+        final String stockRef = !hasSku || !tracked ? StockClient.UNTRACKED : refKey;
+        try {
+            return tx.execute(status -> {
+                JobCard jc = getForUpdate(id, dealerId);
+                JobCardPart p = new JobCardPart();
+                p.setJobCard(jc);
+                p.setPartNumber(req.getPartNumber());
+                p.setDescription(req.getDescription());
+                p.setPartType(req.getPartType() != null ? req.getPartType().toUpperCase() : "OEM");
+                p.setQuantity(req.getQuantity());
+                p.setUnitPrice(req.getUnitPrice());
+                p.setTotalPrice(Money.multiply(req.getQuantity(), req.getUnitPrice()));
+                p.setStockRefKey(stockRef);
+                jc.getParts().add(p);
+                recalcBilling(jc);
+                JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
+                invoiceService.updateInvoiceIfExists(id, jc.getDealerId());
+                return saved;
+            });
+        } catch (RuntimeException e) {
+            if (tracked) stockClient.restoreOrQueue(owner, req.getPartNumber(), req.getQuantity(), "restore:" + refKey);
+            throw e;
+        }
     }
 
-    @Transactional
     public JobCardDetailResponse deletePart(Long id, Long partId, Long dealerId) {
-        JobCard jc = getForUpdate(id, dealerId);
-        Optional<JobCardPart> toDelete = jc.getParts().stream().filter(p -> p.getId().equals(partId)).findFirst();
-        jc.getParts().removeIf(p -> p.getId().equals(partId));
-        recalcBilling(jc);
-        JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
-        toDelete.ifPresent(p -> restoreStock(jc.getDealerId(), p.getPartNumber(), (int) Math.round(p.getQuantity())));
-        invoiceService.updateInvoiceIfExists(id, jc.getDealerId());
-        return saved;
+        record Removed(JobCardDetailResponse response, Long owner, String partNumber, int quantity, String stockRef) {}
+        Removed removed = tx.execute(status -> {
+            JobCard jc = getForUpdate(id, dealerId);
+            Optional<JobCardPart> toDelete = jc.getParts().stream().filter(p -> p.getId().equals(partId)).findFirst();
+            jc.getParts().removeIf(p -> p.getId().equals(partId));
+            recalcBilling(jc);
+            JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
+            invoiceService.updateInvoiceIfExists(id, jc.getDealerId());
+            return new Removed(saved, jc.getDealerId(),
+                    toDelete.map(JobCardPart::getPartNumber).orElse(null),
+                    toDelete.map(p -> (int) Math.round(p.getQuantity())).orElse(0),
+                    toDelete.map(JobCardPart::getStockRefKey).orElse(null));
+        });
+        if (removed.partNumber() != null && !removed.partNumber().isBlank() && removed.quantity() > 0) {
+            String ref = removed.stockRef();
+            if (ref == null) {
+                stockClient.restoreLegacy(removed.owner(), removed.partNumber(), removed.quantity());
+            } else if (!StockClient.UNTRACKED.equals(ref)) {
+                stockClient.restoreOrQueue(removed.owner(), removed.partNumber(), removed.quantity(), "restore:" + ref);
+            }
+        }
+        return removed.response();
     }
 
     // ── Add / delete ancillary items ──────────────────────────────────────────
@@ -479,11 +501,21 @@ public class JobCardService {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    private JobCard getForUpdate(Long id, Long dealerId) {
+    private JobCard findOwned(Long id, Long dealerId) {
         JobCard jc = jobCardRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
-        if (dealerId != null && !jc.getDealerId().equals(dealerId))
+        if (dealerId != null && !dealerId.equals(jc.getDealerId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+        return jc;
+    }
+
+    private JobCard getForUpdate(Long id, Long dealerId) {
+        JobCard jc = jobCardRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job card not found"));
+        if (dealerId != null && !dealerId.equals(jc.getDealerId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
         jc.getLabourItems().size();
         jc.getParts().size();
         jc.getAncillaryItems().size();
@@ -491,10 +523,10 @@ public class JobCardService {
     }
 
     private void recalcBilling(JobCard jc) {
-        double labourTotal = jc.getLabourItems().stream().mapToDouble(JobCardLabour::getAmount).sum();
-        double partsTotal  = jc.getParts().stream().mapToDouble(JobCardPart::getTotalPrice).sum();
-        double ancTotal    = jc.getAncillaryItems().stream().mapToDouble(JobCardAncillary::getAmount).sum();
-        double subTotal    = labourTotal + partsTotal + ancTotal;
+        double labourTotal = jc.getLabourItems().stream().mapToDouble(JobCardLabour::getAmount).reduce(0, Money::add);
+        double partsTotal  = jc.getParts().stream().mapToDouble(JobCardPart::getTotalPrice).reduce(0, Money::add);
+        double ancTotal    = jc.getAncillaryItems().stream().mapToDouble(JobCardAncillary::getAmount).reduce(0, Money::add);
+        double subTotal    = Money.add(labourTotal, partsTotal, ancTotal);
 
         JobCardBilling b = jc.getBilling();
         if (b == null) {
@@ -503,11 +535,11 @@ public class JobCardService {
             jc.setBilling(b);
         }
         double discount   = b.getDiscount();
-        double taxable    = subTotal - discount;
-        double cgstAmt    = taxable * b.getCgstRate()  / 100;
-        double sgstAmt    = taxable * b.getSgstRate()  / 100;
-        double igstAmt    = taxable * b.getIgstRate()  / 100;
-        double grandTotal = taxable + cgstAmt + sgstAmt + igstAmt;
+        double taxable    = Money.subtract(subTotal, discount);
+        double cgstAmt    = Money.percent(taxable, b.getCgstRate());
+        double sgstAmt    = Money.percent(taxable, b.getSgstRate());
+        double igstAmt    = Money.percent(taxable, b.getIgstRate());
+        double grandTotal = Money.add(taxable, cgstAmt, sgstAmt, igstAmt);
         b.setLabourTotal(labourTotal);
         b.setPartsTotal(partsTotal);
         b.setAncillaryTotal(ancTotal);
@@ -517,46 +549,23 @@ public class JobCardService {
         b.setSgstAmount(sgstAmt);
         b.setIgstAmount(igstAmt);
         b.setGrandTotal(grandTotal);
-        b.setBalanceDue(grandTotal - b.getAdvanceAmount());
+        b.setBalanceDue(Money.subtract(grandTotal, b.getAdvanceAmount()));
     }
 
-    // ── Stock helpers ─────────────────────────────────────────────────────────
-
-    private void deductStock(Long dealerId, String partNumber, int quantity) {
-        if (partNumber == null || partNumber.isBlank() || quantity <= 0) return;
-        callStock(STOCK_DEDUCT_URL, dealerId, partNumber, quantity);
+    private void recordStatus(Long jobCardId, String from, String to) {
+        JobCardStatusHistory h = new JobCardStatusHistory();
+        h.setJobCardId(jobCardId);
+        h.setFromStatus(from);
+        h.setToStatus(to);
+        h.setChangedBy(currentUserId());
+        statusHistoryRepository.save(h);
     }
 
-    private void restoreStock(Long dealerId, String partNumber, int quantity) {
-        if (partNumber == null || partNumber.isBlank() || quantity <= 0) return;
-        callStock(STOCK_RESTORE_URL, dealerId, partNumber, quantity);
-    }
-
-    private void callStock(String url, Long dealerId, String partNumber, int quantity) {
+    private static Long currentUserId() {
         try {
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("X-User-Id", String.valueOf(dealerId));
-            List<Map<String, Object>> body = List.of(Map.of("partNumber", partNumber, "quantity", quantity));
-            restTemplate.postForEntity(url, new HttpEntity<>(body, headers), Void.class);
-        } catch (Exception e) {
-            log.warn("Stock update failed for part {}: {}", partNumber, e.getMessage());
+            return Caller.current().userId();
+        } catch (RuntimeException e) {
+            return null;
         }
-    }
-
-    // ── Job card number generation ─────────────────────────────────────────────
-
-    private String generateJobCardNumber() {
-        // 1. Use LocalDateTime to get both Date and Time
-        LocalDateTime now = LocalDateTime.now();
-
-        // 2. Extract just the date part for your repository count query
-        LocalDate today = now.toLocalDate();
-        long countToday = jobCardRepository.countByDate(today);
-
-        // 3. Format the 'now' object (LocalDateTime) which supports Time fields
-        return String.format("JC-%s-%04d",
-                now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")),
-                countToday + 1);
     }
 }
