@@ -200,4 +200,13 @@ public class JobCardController {
         caller.requireManagement();
         return ResponseEntity.ok(jobCardService.deleteAncillary(id, ancId, caller.scope()));
     }
+
+    private static Long tenant(Long userId) {
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (!(attrs instanceof org.springframework.web.context.request.ServletRequestAttributes sra)) return userId;
+        String role = sra.getRequest().getHeader("X-User-Role");
+        if ("DEALER".equals(role) || "ADMIN".equals(role)) return userId;
+        String h = sra.getRequest().getHeader("X-Dealer-Id");
+        try { return h == null || h.isBlank() ? userId : Long.valueOf(h.trim()); } catch (NumberFormatException e) { return userId; }
+    }
 }
