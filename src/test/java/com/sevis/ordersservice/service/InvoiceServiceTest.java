@@ -30,6 +30,7 @@ class InvoiceServiceTest {
     @Mock private RestTemplate restTemplate;
     @Mock private NumberSequenceService numberSequenceService;
     @Mock private com.sevis.ordersservice.repository.PaymentRepository paymentRepository;
+    @Mock private DealerProfileRepository dealerProfileRepository;
     @InjectMocks private InvoiceService service;
 
     private JobCard card;

@@ -30,4 +30,15 @@ public class PartItemRequest {
     @Min(value = 0, message = "Unit price cannot be negative")
     @DecimalMax(value = "100000000", message = "Unit price is too large")
     private double unitPrice;
+
+    @Min(0) @Max(100)
+    private Double discountPercent;
+    @Min(0) @Max(100)
+    private Double campaignDiscountPercent;
+    @Min(0)
+    private Double extraCharge;
+    @Min(0) @Max(100)
+    private Double insuranceLiabilityPercent;
+    @Size(max = 1)
+    private String floatFlag;
 }

@@ -38,6 +38,7 @@ dependencies {
     annotationProcessor("org.projectlombok:lombok:1.18.38")
     runtimeOnly("com.mysql:mysql-connector-j")
     implementation("org.apache.pdfbox:pdfbox:3.0.3")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.springframework.cloud:spring-cloud-starter-loadbalancer")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

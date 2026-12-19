@@ -3,12 +3,15 @@ package com.sevis.ordersservice.service;
 import com.sevis.ordersservice.dto.request.AncillaryItemRequest;
 import com.sevis.ordersservice.dto.request.BillingUpdateRequest;
 import com.sevis.ordersservice.dto.request.CreateJobCardRequest;
+import com.sevis.ordersservice.dto.request.JobCardDetailsUpdateRequest;
 import com.sevis.ordersservice.dto.request.LabourItemRequest;
 import com.sevis.ordersservice.dto.request.PartItemRequest;
 import com.sevis.ordersservice.dto.response.JobCardDetailResponse;
 import com.sevis.ordersservice.dto.response.JobCardSummaryResponse;
 import com.sevis.ordersservice.model.*;
 import com.sevis.ordersservice.repository.CustomerRepository;
+import com.sevis.ordersservice.repository.DealerProfileRepository;
+import com.sevis.ordersservice.util.GstinValidator;
 import com.sevis.ordersservice.repository.JobCardRepository;
 import com.sevis.ordersservice.repository.TechnicianRepository;
 import com.sevis.ordersservice.repository.VehicleRepository;
@@ -45,6 +48,7 @@ public class JobCardService {
     private final StockClient          stockClient;
     private final JobCardStatusHistoryRepository statusHistoryRepository;
     private final TransactionTemplate  tx;
+    private final DealerProfileRepository dealerProfileRepository;
 
     private static final List<String> VALID_SERVICE_TYPES =
             List.of("PERIODIC_SERVICE", "RUNNING_REPAIR", "BODYWORK", "INSPECTION", "ACCIDENTAL", "WARRANTY", "E BREAKDOWN", "E_BREAKDOWN", "BREAKDOWN");
@@ -126,6 +130,15 @@ public class JobCardService {
         if (req.getCustomer().getLoyaltyMemberNumber() != null) customer.setLoyaltyMemberNumber(req.getCustomer().getLoyaltyMemberNumber());
         if (req.getCustomer().getLoyaltyPoints() != null) customer.setLoyaltyPoints(req.getCustomer().getLoyaltyPoints());
         if (req.getCustomer().getLoyaltyTier() != null) customer.setLoyaltyTier(req.getCustomer().getLoyaltyTier());
+        var cu = req.getCustomer();
+        if (cu.getFatherName() != null) customer.setFatherName(cu.getFatherName());
+        if (cu.getCustomerType() != null && !cu.getCustomerType().isBlank()) customer.setCustomerType(cu.getCustomerType().trim().toUpperCase());
+        if (cu.getPincode() != null) customer.setPincode(cu.getPincode());
+        if (cu.getState() != null) customer.setState(cu.getState());
+        if (cu.getStateCode() != null) customer.setStateCode(cu.getStateCode());
+        if (cu.getBillingAddress() != null) customer.setBillingAddress(cu.getBillingAddress());
+        if (cu.getKeyAccountNumber() != null) customer.setKeyAccountNumber(cu.getKeyAccountNumber());
+        deriveStateCode(customer);
 
         // 2. Find or create vehicle
         Vehicle vehicle = vehicleRepository.findByDealerIdAndRegNumber(dealerId, req.getVehicle().getRegNumber().toUpperCase())
@@ -145,9 +158,14 @@ public class JobCardService {
                     return vehicleRepository.save(v);
                 });
 
+        var vd = req.getVehicle();
+        if (vd.getInsuranceCompany() != null) vehicle.setInsuranceCompany(vd.getInsuranceCompany());
+        if (vd.getInsuranceType() != null) vehicle.setInsuranceType(vd.getInsuranceType());
+        if (vd.getInsuranceExpiryDate() != null) vehicle.setInsuranceExpiryDate(parseDate(vd.getInsuranceExpiryDate()));
+
         // 3. Build job card
         JobCard jc = new JobCard();
-        jc.setJobCardNumber(numberSequenceService.nextJobCardNumber(dealerId, LocalDate.now()));
+        jc.setJobCardNumber(numberSequenceService.nextJobCardNumber(dealerId, LocalDate.now(), jobCardPrefix(dealerId)));
         jc.setDealerId(dealerId);
         jc.setCustomer(customer);
         jc.setVehicle(vehicle);
@@ -168,6 +186,9 @@ public class JobCardService {
         if (req.getAdjustments() != null) jc.setAdjustments(req.getAdjustments());
         if (req.getWarrantyExpired() != null) jc.setWarrantyExpired(req.getWarrantyExpired());
         if (req.getNextServiceDate() != null) jc.setNextServiceDate(req.getNextServiceDate());
+        if (req.getCustomerPoNumber() != null) jc.setCustomerPoNumber(req.getCustomerPoNumber());
+        if (req.getCustomerPoDate() != null) jc.setCustomerPoDate(parseDate(req.getCustomerPoDate()));
+        if (req.getSpecialObservations() != null) jc.setSpecialObservations(req.getSpecialObservations());
 
         if (req.getExpectedDelivery() != null && !req.getExpectedDelivery().isBlank()) {
             jc.setExpectedDelivery(LocalDate.parse(req.getExpectedDelivery(),
@@ -187,6 +208,11 @@ public class JobCardService {
             if (item.getHsnCode() != null) l.setHsnCode(item.getHsnCode());
             l.setCgstRate(item.getCgstRate());
             l.setSgstRate(item.getSgstRate());
+            l.setDiscountPercent(item.getDiscountPercent());
+            l.setCampaignDiscountPercent(item.getCampaignDiscountPercent());
+            l.setExtraCharge(item.getExtraCharge());
+            l.setInsuranceLiabilityPercent(item.getInsuranceLiabilityPercent());
+            l.setFloatFlag(floatFlag(item.getFloatFlag()));
             double amount = Money.multiply(item.getQuantity(), item.getRate());
             l.setAmount(amount);
             labourTotal = Money.add(labourTotal, amount);
@@ -205,6 +231,11 @@ public class JobCardService {
             if (part.getUom() != null) p.setUom(part.getUom());
             p.setCgstRate(part.getCgstRate());
             p.setSgstRate(part.getSgstRate());
+            p.setDiscountPercent(part.getDiscountPercent());
+            p.setCampaignDiscountPercent(part.getCampaignDiscountPercent());
+            p.setExtraCharge(part.getExtraCharge());
+            p.setInsuranceLiabilityPercent(part.getInsuranceLiabilityPercent());
+            p.setFloatFlag(floatFlag(part.getFloatFlag()));
             p.setQuantity(part.getQuantity());
             p.setUnitPrice(part.getUnitPrice());
             double total = Money.multiply(part.getQuantity(), part.getUnitPrice());
@@ -362,6 +393,62 @@ public class JobCardService {
         return saved;
     }
 
+    // ── Update tax-invoice details ────────────────────────────────────────────
+
+    @Transactional
+    public JobCardDetailResponse updateDetails(Long id, JobCardDetailsUpdateRequest req, Long dealerId) {
+        JobCard jc = getForUpdate(id, dealerId);
+        var c = req.getCustomer();
+        if (c != null && jc.getCustomer() != null) {
+            Customer cu = jc.getCustomer();
+            if (c.getName() != null && !c.getName().isBlank()) cu.setName(c.getName());
+            if (c.getPhone() != null && !c.getPhone().isBlank()) cu.setPhone(c.getPhone());
+            if (c.getEmail() != null) cu.setEmail(c.getEmail());
+            if (c.getAddress() != null) cu.setAddress(c.getAddress());
+            if (c.getFatherName() != null) cu.setFatherName(c.getFatherName());
+            if (c.getCustomerType() != null && !c.getCustomerType().isBlank()) cu.setCustomerType(c.getCustomerType().trim().toUpperCase());
+            if (c.getCustomerGstin() != null) cu.setCustomerGstin(c.getCustomerGstin());
+            if (c.getPan() != null) cu.setPan(c.getPan());
+            if (c.getAccountCode() != null) cu.setAccountCode(c.getAccountCode());
+            if (c.getPincode() != null) cu.setPincode(c.getPincode());
+            if (c.getState() != null) cu.setState(c.getState());
+            if (c.getStateCode() != null) cu.setStateCode(c.getStateCode());
+            if (c.getBillingAddress() != null) cu.setBillingAddress(c.getBillingAddress());
+            if (c.getKeyAccountNumber() != null) cu.setKeyAccountNumber(c.getKeyAccountNumber());
+            deriveStateCode(cu);
+            customerRepository.save(cu);
+        }
+        var v = req.getVehicle();
+        if (v != null && jc.getVehicle() != null) {
+            Vehicle ve = jc.getVehicle();
+            if (v.getModel() != null) ve.setModel(v.getModel());
+            if (v.getChassisNo() != null) ve.setChassisNo(v.getChassisNo());
+            if (v.getEngineNo() != null) ve.setEngineNo(v.getEngineNo());
+            if (v.getInsuranceCompany() != null) ve.setInsuranceCompany(v.getInsuranceCompany());
+            if (v.getInsuranceType() != null) ve.setInsuranceType(v.getInsuranceType());
+            if (v.getInsuranceExpiryDate() != null) ve.setInsuranceExpiryDate(parseDate(v.getInsuranceExpiryDate()));
+            vehicleRepository.save(ve);
+        }
+        var j = req.getJobCard();
+        if (j != null) {
+            if (j.getCustomerPoNumber() != null) jc.setCustomerPoNumber(j.getCustomerPoNumber());
+            if (j.getCustomerPoDate() != null) jc.setCustomerPoDate(parseDate(j.getCustomerPoDate()));
+            if (j.getSpecialObservations() != null) jc.setSpecialObservations(j.getSpecialObservations());
+            if (j.getPlaceOfSupply() != null) jc.setPlaceOfSupply(j.getPlaceOfSupply());
+            if (j.getNextServiceDate() != null) jc.setNextServiceDate(j.getNextServiceDate());
+            if (j.getWarrantyExpired() != null) jc.setWarrantyExpired(j.getWarrantyExpired());
+            if (j.getPaymentMethod() != null) jc.setPaymentMethod(j.getPaymentMethod());
+            if (j.getPreparedBy() != null) jc.setPreparedBy(j.getPreparedBy());
+            if (j.getExternalJobCardNumber() != null && !j.getExternalJobCardNumber().isBlank()) jc.setExternalJobCardNumber(j.getExternalJobCardNumber());
+        }
+        JobCard saved = jobCardRepository.save(jc);
+        invoiceService.updateInvoiceIfExists(id, jc.getDealerId());
+        saved.getCustomer().getName();
+        saved.getVehicle().getRegNumber();
+        saved.getInvoices().size();
+        return new JobCardDetailResponse(saved);
+    }
+
     // ── Generate PDF bill ─────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
@@ -396,6 +483,11 @@ public class JobCardService {
         l.setQuantity(req.getQuantity());
         l.setRate(req.getRate());
         l.setAmount(Money.multiply(req.getQuantity(), req.getRate()));
+        l.setDiscountPercent(req.getDiscountPercent());
+        l.setCampaignDiscountPercent(req.getCampaignDiscountPercent());
+        l.setExtraCharge(req.getExtraCharge());
+        l.setInsuranceLiabilityPercent(req.getInsuranceLiabilityPercent());
+        l.setFloatFlag(floatFlag(req.getFloatFlag()));
         jc.getLabourItems().add(l);
         recalcBilling(jc);
         JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
@@ -436,6 +528,11 @@ public class JobCardService {
                 p.setUnitPrice(req.getUnitPrice());
                 p.setTotalPrice(Money.multiply(req.getQuantity(), req.getUnitPrice()));
                 p.setStockRefKey(stockRef);
+                p.setDiscountPercent(req.getDiscountPercent());
+                p.setCampaignDiscountPercent(req.getCampaignDiscountPercent());
+                p.setExtraCharge(req.getExtraCharge());
+                p.setInsuranceLiabilityPercent(req.getInsuranceLiabilityPercent());
+                p.setFloatFlag(floatFlag(req.getFloatFlag()));
                 jc.getParts().add(p);
                 recalcBilling(jc);
                 JobCardDetailResponse saved = new JobCardDetailResponse(jobCardRepository.save(jc));
@@ -500,6 +597,31 @@ public class JobCardService {
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    private String jobCardPrefix(Long dealerId) {
+        if (dealerId == null) return null;
+        return dealerProfileRepository.findByDealerId(dealerId).map(DealerProfile::getJobCardPrefix).orElse(null);
+    }
+
+    private static String floatFlag(String v) {
+        return v != null && "Y".equalsIgnoreCase(v.trim()) ? "Y" : "N";
+    }
+
+    private static LocalDate parseDate(String v) {
+        if (v == null || v.isBlank()) return null;
+        try {
+            return LocalDate.parse(v.trim(), DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid date, expected YYYY-MM-DD: " + v);
+        }
+    }
+
+    private static void deriveStateCode(Customer c) {
+        if ((c.getStateCode() == null || c.getStateCode().isBlank()) && c.getCustomerGstin() != null) {
+            String sc = GstinValidator.stateCodeOf(c.getCustomerGstin());
+            if (sc != null) c.setStateCode(sc);
+        }
+    }
 
     private JobCard findOwned(Long id, Long dealerId) {
         JobCard jc = jobCardRepository.findById(id)

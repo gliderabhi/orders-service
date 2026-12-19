@@ -33,6 +33,14 @@ public class Customer {
     private String customerGstin;
     private String pan;
     private String accountCode;
+    private String fatherName;
+    private String customerType = "INDIVIDUAL";
+    private String pincode;
+    private String state;
+    private String stateCode;
+    @Column(length = 500)
+    private String billingAddress;
+    private String keyAccountNumber;
     private String loyaltyMemberNumber;
     private Integer loyaltyPoints;
     private String loyaltyTier;

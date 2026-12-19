@@ -31,6 +31,40 @@ public class InvoiceDetailResponse {
     private final Double totalTaxAmount;
     private final Double grandTotal;
     private final Double adjustments;
+    private final String insuranceCompany;
+    private final String insuranceType;
+    private final String insuranceExpiryDate;
+    private final String nextServiceDate;
+    private final String warrantyExpired;
+    private final String customerGstin;
+    private final String customerPan;
+    private final String accountCode;
+    private final String customerName;
+    private final String customerFatherName;
+    private final String customerAddress;
+    private final String customerBillingAddress;
+    private final String customerPincode;
+    private final String customerState;
+    private final String customerStateCode;
+    private final String customerType;
+    private final String keyAccountNumber;
+    private final String customerPhone;
+    private final String dealerAddress;
+    private final String dealerStateCode;
+    private final String courtCity;
+    private final String customerPoNumber;
+    private final String customerPoDate;
+    private final String specialObservations;
+    private final String gatePassNumber;
+    private final String gatePassDate;
+    private final String irn;
+    private final String ackNumber;
+    private final String ackDate;
+    private final String signedQr;
+    private final Double labourTaxableAmount;
+    private final Double cgstAmount;
+    private final Double sgstAmount;
+    private final Double igstAmount;
     private final List<LineItemInfo> lineItems;
 
     public InvoiceDetailResponse(Invoice inv) {
@@ -55,6 +89,40 @@ public class InvoiceDetailResponse {
         this.totalTaxAmount          = inv.getTotalTaxAmount();
         this.grandTotal              = inv.getGrandTotal();
         this.adjustments             = inv.getAdjustments();
+        this.insuranceCompany = inv.getInsuranceCompany();
+        this.insuranceType = inv.getInsuranceType();
+        this.insuranceExpiryDate = inv.getInsuranceExpiryDate();
+        this.nextServiceDate = inv.getNextServiceDate();
+        this.warrantyExpired = inv.getWarrantyExpired();
+        this.customerGstin = inv.getCustomerGstin();
+        this.customerPan = inv.getCustomerPan();
+        this.accountCode = inv.getAccountCode();
+        this.customerName = inv.getCustomerName();
+        this.customerFatherName = inv.getCustomerFatherName();
+        this.customerAddress = inv.getCustomerAddress();
+        this.customerBillingAddress = inv.getCustomerBillingAddress();
+        this.customerPincode = inv.getCustomerPincode();
+        this.customerState = inv.getCustomerState();
+        this.customerStateCode = inv.getCustomerStateCode();
+        this.customerType = inv.getCustomerType();
+        this.keyAccountNumber = inv.getKeyAccountNumber();
+        this.customerPhone = inv.getCustomerPhone();
+        this.dealerAddress = inv.getDealerAddress();
+        this.dealerStateCode = inv.getDealerStateCode();
+        this.courtCity = inv.getCourtCity();
+        this.customerPoNumber = inv.getCustomerPoNumber();
+        this.customerPoDate = inv.getCustomerPoDate() != null ? inv.getCustomerPoDate().toString() : null;
+        this.specialObservations = inv.getSpecialObservations();
+        this.gatePassNumber = inv.getGatePassNumber();
+        this.gatePassDate = inv.getGatePassDate() != null ? inv.getGatePassDate().toString() : null;
+        this.irn = inv.getIrn();
+        this.ackNumber = inv.getAckNumber();
+        this.ackDate = inv.getAckDate();
+        this.signedQr = inv.getSignedQr();
+        this.labourTaxableAmount = inv.getLabourTaxableAmount();
+        this.cgstAmount = inv.getCgstAmount();
+        this.sgstAmount = inv.getSgstAmount();
+        this.igstAmount = inv.getIgstAmount();
         this.lineItems               = inv.getLineItems().stream().map(LineItemInfo::new).collect(Collectors.toList());
     }
 
@@ -76,6 +144,14 @@ public class InvoiceDetailResponse {
         private final Double sgstRate;
         private final Double sgstAmount;
         private final Double totalAmount;
+        private final String uom;
+        private final Double discountPercent;
+        private final Double campaignDiscountPercent;
+        private final Double extraCharge;
+        private final Double insuranceLiabilityPercent;
+        private final String floatFlag;
+        private final Double igstRate;
+        private final Double igstAmount;
 
         public LineItemInfo(InvoiceLineItem li) {
             this.id             = li.getId();
@@ -94,6 +170,14 @@ public class InvoiceDetailResponse {
             this.sgstRate       = li.getSgstRate();
             this.sgstAmount     = li.getSgstAmount();
             this.totalAmount    = li.getTotalAmount();
+            this.uom            = li.getUom();
+            this.discountPercent = li.getDiscountPercent();
+            this.campaignDiscountPercent = li.getCampaignDiscountPercent();
+            this.extraCharge    = li.getExtraCharge();
+            this.insuranceLiabilityPercent = li.getInsuranceLiabilityPercent();
+            this.floatFlag      = li.getFloatFlag() != null ? li.getFloatFlag() : "N";
+            this.igstRate       = li.getIgstRate();
+            this.igstAmount     = li.getIgstAmount();
         }
     }
 }

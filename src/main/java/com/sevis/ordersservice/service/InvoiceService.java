@@ -3,6 +3,8 @@ package com.sevis.ordersservice.service;
 import com.sevis.common.security.Caller;
 import com.sevis.ordersservice.dto.response.InvoiceDetailResponse;
 import com.sevis.ordersservice.dto.response.OutstandingResponse;
+import com.sevis.ordersservice.dto.request.InvoiceDetailsUpdateRequest;
+import com.sevis.ordersservice.util.GstinValidator;
 import com.sevis.ordersservice.util.Money;
 import com.sevis.ordersservice.model.*;
 import com.sevis.ordersservice.repository.*;
@@ -35,6 +37,7 @@ public class InvoiceService {
     private final RestTemplate          restTemplate;
     private final NumberSequenceService numberSequenceService;
     private final PaymentRepository     paymentRepository;
+    private final DealerProfileRepository dealerProfileRepository;
 
     private static final String INVENTORY_DEDUCT_URL =
             "http://inventory-service/api/stock/deduct";
@@ -267,7 +270,7 @@ public class InvoiceService {
 
         if (isNew) {
             LocalDate today = LocalDate.now();
-            invoice.setInvoiceNumber(numberSequenceService.nextInvoiceNumber(jc.getDealerId(), today));
+            invoice.setInvoiceNumber(numberSequenceService.nextInvoiceNumber(jc.getDealerId(), today, invoicePrefix(jc.getDealerId())));
             invoice.setInvoiceDate(today);
         } else {
             // Update date to today on re-generation if not previously set
@@ -278,55 +281,93 @@ public class InvoiceService {
             invoice.getLineItems().clear();
         }
 
-        populateFromJobCard(invoice, jc);
+        populateFromJobCard(invoice, jc, profileOf(jc.getDealerId()));
 
         Invoice saved = invoiceRepository.save(invoice);
         saved.getLineItems().size(); // ensure loaded for response
         return new InvoiceDetailResponse(saved);
     }
 
-    private void populateFromJobCard(Invoice invoice, JobCard jc) {
+    void populateFromJobCard(Invoice invoice, JobCard jc, DealerProfile dp) {
         invoice.setJobCard(jc);
         invoice.setCustomer(jc.getCustomer());
         invoice.setDealerId(jc.getDealerId());
         invoice.setOriginalJobCardNumber(jc.getExternalJobCardNumber() != null ? jc.getExternalJobCardNumber() : jc.getJobCardNumber());
         invoice.setJobCardDate(jc.getDateIn());
         invoice.setServiceType(jc.getServiceType());
-        if (jc.getVehicle() != null) {
-            invoice.setVehicleRegNo(jc.getVehicle().getRegNumber());
-            invoice.setChassisNo(jc.getVehicle().getChassisNo());
+        Vehicle vehicle = jc.getVehicle();
+        if (vehicle != null) {
+            invoice.setVehicleRegNo(vehicle.getRegNumber());
+            invoice.setChassisNo(vehicle.getChassisNo());
+            if (vehicle.getInsuranceCompany() != null) invoice.setInsuranceCompany(vehicle.getInsuranceCompany());
+            if (vehicle.getInsuranceType() != null) invoice.setInsuranceType(vehicle.getInsuranceType());
+            if (vehicle.getInsuranceExpiryDate() != null) {
+                invoice.setInsuranceExpiryDate(vehicle.getInsuranceExpiryDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+            }
         }
         invoice.setKms(jc.getKmIn() > 0 ? jc.getKmIn() : null);
 
+        if (dp != null) {
+            if (dp.getLegalName() != null) invoice.setDealerName(dp.getLegalName());
+            if (dp.getPan() != null) invoice.setDealerPan(dp.getPan());
+            if (dp.getGstin() != null) invoice.setDealerGstin(dp.getGstin());
+            String addr = dealerAddress(dp);
+            if (addr != null) invoice.setDealerAddress(addr);
+            if (dp.getCourtCity() != null) invoice.setCourtCity(dp.getCourtCity());
+            if (dp.getAuthorisedSignatory() != null) invoice.setPreparedBy(dp.getAuthorisedSignatory());
+        }
         if (jc.getDealerName() != null) invoice.setDealerName(jc.getDealerName());
         if (jc.getDealerPan() != null) invoice.setDealerPan(jc.getDealerPan());
         if (jc.getDealerGstin() != null) invoice.setDealerGstin(jc.getDealerGstin());
         if (jc.getPreparedBy() != null) invoice.setPreparedBy(jc.getPreparedBy());
-        if (jc.getPlaceOfSupply() != null) invoice.setPlaceOfSupply(jc.getPlaceOfSupply());
+        String dealerStateCode = dp != null && dp.getStateCode() != null ? dp.getStateCode() : GstinValidator.stateCodeOf(invoice.getDealerGstin());
+        if (dealerStateCode != null) invoice.setDealerStateCode(dealerStateCode);
+
         if (jc.getPaymentMethod() != null) invoice.setPaymentMethod(jc.getPaymentMethod());
         if (jc.getAdjustments() != null) invoice.setAdjustments(jc.getAdjustments());
         if (jc.getWarrantyExpired() != null) invoice.setWarrantyExpired(jc.getWarrantyExpired());
         if (jc.getNextServiceDate() != null) invoice.setNextServiceDate(jc.getNextServiceDate());
-        if (jc.getCustomer() != null) {
-            invoice.setCustomerGstin(jc.getCustomer().getCustomerGstin());
-            invoice.setCustomerPan(jc.getCustomer().getPan());
-            invoice.setAccountCode(jc.getCustomer().getAccountCode());
+        invoice.setCustomerPoNumber(jc.getCustomerPoNumber());
+        invoice.setCustomerPoDate(jc.getCustomerPoDate());
+        invoice.setSpecialObservations(jc.getSpecialObservations());
+
+        Customer cust = jc.getCustomer();
+        String customerStateCode = null;
+        if (cust != null) {
+            customerStateCode = cust.getStateCode() != null && !cust.getStateCode().isBlank()
+                    ? cust.getStateCode() : GstinValidator.stateCodeOf(cust.getCustomerGstin());
+            invoice.setCustomerGstin(cust.getCustomerGstin());
+            invoice.setCustomerPan(cust.getPan());
+            invoice.setAccountCode(cust.getAccountCode());
+            invoice.setCustomerName(cust.getName());
+            invoice.setCustomerFatherName(cust.getFatherName());
+            invoice.setCustomerAddress(cust.getAddress());
+            invoice.setCustomerBillingAddress(cust.getBillingAddress());
+            invoice.setCustomerPincode(cust.getPincode());
+            invoice.setCustomerState(cust.getState());
+            invoice.setCustomerStateCode(customerStateCode);
+            invoice.setCustomerType(cust.getCustomerType() != null ? cust.getCustomerType() : "INDIVIDUAL");
+            invoice.setKeyAccountNumber(cust.getKeyAccountNumber());
+            invoice.setCustomerPhone(cust.getPhone());
         }
 
-        // Build line items
+        String pos = placeOfSupply(jc.getPlaceOfSupply(), cust, customerStateCode, dp, dealerStateCode);
+        if (pos != null) invoice.setPlaceOfSupply(pos);
+        String posCode = stateCodeFromPlace(invoice.getPlaceOfSupply());
+        if (posCode == null) posCode = customerStateCode != null ? customerStateCode : dealerStateCode;
+        boolean interState = dealerStateCode != null && posCode != null && !dealerStateCode.equals(posCode);
+
         int lineNo = 1;
-        double labourTaxable = 0, partsTaxable = 0;
-        double cgstTotal = 0, sgstTotal = 0;
+        double labourTaxable = 0, partsTaxable = 0, ancillaryTaxable = 0;
+        double cgstTotal = 0, sgstTotal = 0, igstTotal = 0;
 
         JobCardBilling b = jc.getBilling();
         double cgstRate = b != null ? b.getCgstRate() : 0;
         double sgstRate = b != null ? b.getSgstRate() : 0;
+        double billingIgst = b != null ? b.getIgstRate() : 0;
 
-        // 1. Parts first
         for (JobCardPart p : jc.getParts()) {
-            InvoiceLineItem li = new InvoiceLineItem();
-            li.setInvoice(invoice);
-            li.setLineNumber(lineNo++);
+            InvoiceLineItem li = newLine(invoice, lineNo++);
             li.setHsnCode(p.getHsnCode());
             li.setPartNumber(p.getPartNumber());
             li.setDescription(p.getDescription());
@@ -334,79 +375,48 @@ public class InvoiceService {
             li.setUom(p.getUom() != null ? p.getUom() : "Each");
             li.setQuantity(p.getQuantity());
             li.setRate(p.getUnitPrice());
-            double base = p.getTotalPrice();
-            li.setBaseAmount(base);
-            li.setDiscountAmount(0.0);
-
-            double taxable = base;
-            li.setTaxableAmount(taxable);
-
-            double cRate = p.getCgstRate() != null ? p.getCgstRate() : cgstRate;
-            double sRate = p.getSgstRate() != null ? p.getSgstRate() : sgstRate;
-            double cAmt = Money.round(taxable * cRate / 100.0);
-            double sAmt = Money.round(taxable * sRate / 100.0);
-            li.setCgstRate(cRate);
-            li.setCgstAmount(cAmt);
-            li.setSgstRate(sRate);
-            li.setSgstAmount(sAmt);
-            li.setTotalAmount(Money.round((taxable + cAmt + sAmt)));
-            partsTaxable = Money.add(partsTaxable, taxable);
-            cgstTotal = Money.add(cgstTotal, cAmt);
-            sgstTotal = Money.add(sgstTotal, sAmt);
+            applyItemFields(li, p.getDiscountPercent(), p.getCampaignDiscountPercent(), p.getExtraCharge(), p.getInsuranceLiabilityPercent(), p.getFloatFlag());
+            double[] t = computeTax(li, Money.multiply(p.getQuantity(), p.getUnitPrice()),
+                    p.getCgstRate() != null ? p.getCgstRate() : cgstRate,
+                    p.getSgstRate() != null ? p.getSgstRate() : sgstRate, billingIgst, interState);
+            partsTaxable = Money.add(partsTaxable, t[0]);
+            cgstTotal = Money.add(cgstTotal, t[1]);
+            sgstTotal = Money.add(sgstTotal, t[2]);
+            igstTotal = Money.add(igstTotal, t[3]);
             invoice.getLineItems().add(li);
         }
 
-        // 2. Labour second
         for (JobCardLabour l : jc.getLabourItems()) {
-            InvoiceLineItem li = new InvoiceLineItem();
-            li.setInvoice(invoice);
-            li.setLineNumber(lineNo++);
+            InvoiceLineItem li = newLine(invoice, lineNo++);
             li.setPartNumber(l.getJobCode());
             li.setHsnCode(l.getHsnCode() != null ? l.getHsnCode() : "998714");
             li.setDescription(l.getDescription());
             li.setType(l.getType() != null ? l.getType() : "LABOUR");
             li.setQuantity(l.getQuantity());
             li.setRate(l.getRate());
-            double base = l.getAmount();
-            li.setBaseAmount(base);
-            li.setDiscountAmount(0.0);
-            li.setTaxableAmount(base);
-            double cRate = l.getCgstRate() != null ? l.getCgstRate() : cgstRate;
-            double sRate = l.getSgstRate() != null ? l.getSgstRate() : sgstRate;
-            double cAmt = Money.round(base * cRate / 100.0);
-            double sAmt = Money.round(base * sRate / 100.0);
-            li.setCgstRate(cRate);
-            li.setCgstAmount(cAmt);
-            li.setSgstRate(sRate);
-            li.setSgstAmount(sAmt);
-            li.setTotalAmount(Money.round((base + cAmt + sAmt)));
-            labourTaxable = Money.add(labourTaxable, base);
-            cgstTotal = Money.add(cgstTotal, cAmt);
-            sgstTotal = Money.add(sgstTotal, sAmt);
+            applyItemFields(li, l.getDiscountPercent(), l.getCampaignDiscountPercent(), l.getExtraCharge(), l.getInsuranceLiabilityPercent(), l.getFloatFlag());
+            double[] t = computeTax(li, Money.multiply(l.getQuantity(), l.getRate()),
+                    l.getCgstRate() != null ? l.getCgstRate() : cgstRate,
+                    l.getSgstRate() != null ? l.getSgstRate() : sgstRate, billingIgst, interState);
+            labourTaxable = Money.add(labourTaxable, t[0]);
+            cgstTotal = Money.add(cgstTotal, t[1]);
+            sgstTotal = Money.add(sgstTotal, t[2]);
+            igstTotal = Money.add(igstTotal, t[3]);
             invoice.getLineItems().add(li);
         }
 
-        // 3. Ancillary third
         for (JobCardAncillary a : jc.getAncillaryItems()) {
-            InvoiceLineItem li = new InvoiceLineItem();
-            li.setInvoice(invoice);
-            li.setLineNumber(lineNo++);
+            InvoiceLineItem li = newLine(invoice, lineNo++);
             li.setDescription(a.getDescription());
             li.setType("ANCILLARY");
             li.setQuantity(1.0);
             li.setRate(a.getAmount());
-            li.setBaseAmount(a.getAmount());
-            li.setDiscountAmount(0.0);
-            li.setTaxableAmount(a.getAmount());
-            double cAmt = Money.round(a.getAmount() * cgstRate / 100.0);
-            double sAmt = Money.round(a.getAmount() * sgstRate / 100.0);
-            li.setCgstRate(cgstRate);
-            li.setCgstAmount(cAmt);
-            li.setSgstRate(sgstRate);
-            li.setSgstAmount(sAmt);
-            li.setTotalAmount(Money.round((a.getAmount() + cAmt + sAmt)));
-            cgstTotal = Money.add(cgstTotal, cAmt);
-            sgstTotal += sAmt;
+            applyItemFields(li, null, null, null, null, null);
+            double[] t = computeTax(li, a.getAmount(), cgstRate, sgstRate, billingIgst, interState);
+            ancillaryTaxable = Money.add(ancillaryTaxable, t[0]);
+            cgstTotal = Money.add(cgstTotal, t[1]);
+            sgstTotal = Money.add(sgstTotal, t[2]);
+            igstTotal = Money.add(igstTotal, t[3]);
             invoice.getLineItems().add(li);
         }
 
@@ -414,11 +424,126 @@ public class InvoiceService {
         invoice.setLabourTaxableAmount(labourTaxable);
         invoice.setCgstAmount(cgstTotal);
         invoice.setSgstAmount(sgstTotal);
-        invoice.setIgstAmount(0.0);
-        invoice.setTotalTaxAmount(Money.add(cgstTotal, sgstTotal));
-        double gross = Money.add(partsTaxable, labourTaxable, cgstTotal, sgstTotal);
+        invoice.setIgstAmount(igstTotal);
+        invoice.setTotalTaxAmount(Money.add(cgstTotal, sgstTotal, igstTotal));
+        double gross = Money.add(partsTaxable, labourTaxable, ancillaryTaxable, cgstTotal, sgstTotal, igstTotal);
         double adj = invoice.getAdjustments() != null ? invoice.getAdjustments() : 0.0;
         invoice.setGrandTotal(Money.add(gross, adj));
+    }
+
+    private static InvoiceLineItem newLine(Invoice invoice, int lineNo) {
+        InvoiceLineItem li = new InvoiceLineItem();
+        li.setInvoice(invoice);
+        li.setLineNumber(lineNo);
+        return li;
+    }
+
+    private static void applyItemFields(InvoiceLineItem li, Double disc, Double campaign, Double extra, Double insurance, String floatFlag) {
+        li.setDiscountPercent(disc);
+        li.setCampaignDiscountPercent(campaign);
+        li.setExtraCharge(extra);
+        li.setInsuranceLiabilityPercent(insurance);
+        li.setFloatFlag("Y".equalsIgnoreCase(floatFlag) ? "Y" : "N");
+    }
+
+    static double[] computeTax(InvoiceLineItem li, double base, double cgstRate, double sgstRate, double billingIgst, boolean interState) {
+        double discPct = (li.getDiscountPercent() != null ? li.getDiscountPercent() : 0) + (li.getCampaignDiscountPercent() != null ? li.getCampaignDiscountPercent() : 0);
+        double discount = Money.percent(base, discPct);
+        double extra = li.getExtraCharge() != null ? li.getExtraCharge() : 0;
+        double taxable = Money.subtract(Money.add(base, extra), discount);
+        li.setBaseAmount(base);
+        li.setDiscountAmount(discount);
+        li.setTaxableAmount(taxable);
+        double cAmt = 0, sAmt = 0, iAmt = 0;
+        if (interState) {
+            double igstRate = Money.add(cgstRate, sgstRate);
+            if (igstRate == 0) igstRate = billingIgst;
+            iAmt = Money.percent(taxable, igstRate);
+            li.setCgstRate(0.0);
+            li.setSgstRate(0.0);
+            li.setIgstRate(igstRate);
+        } else {
+            cAmt = Money.percent(taxable, cgstRate);
+            sAmt = Money.percent(taxable, sgstRate);
+            li.setCgstRate(cgstRate);
+            li.setSgstRate(sgstRate);
+            li.setIgstRate(0.0);
+        }
+        li.setCgstAmount(cAmt);
+        li.setSgstAmount(sAmt);
+        li.setIgstAmount(iAmt);
+        li.setTotalAmount(Money.add(taxable, cAmt, sAmt, iAmt));
+        return new double[]{taxable, cAmt, sAmt, iAmt};
+    }
+
+    static String placeOfSupply(String explicit, Customer cust, String customerStateCode, DealerProfile dp, String dealerStateCode) {
+        if (explicit != null && !explicit.isBlank()) return explicit;
+        if (customerStateCode != null) {
+            String state = cust != null && cust.getState() != null && !cust.getState().isBlank() ? cust.getState().trim() : null;
+            return state != null ? customerStateCode + "-" + state : customerStateCode;
+        }
+        if (dealerStateCode != null) {
+            String state = dp != null && dp.getState() != null && !dp.getState().isBlank() ? dp.getState().trim() : null;
+            return state != null ? dealerStateCode + "-" + state : dealerStateCode;
+        }
+        return null;
+    }
+
+    static String stateCodeFromPlace(String place) {
+        if (place == null) return null;
+        String p = place.trim();
+        return p.length() >= 2 && Character.isDigit(p.charAt(0)) && Character.isDigit(p.charAt(1)) ? p.substring(0, 2) : null;
+    }
+
+    static String dealerAddress(DealerProfile dp) {
+        List<String> lines = new ArrayList<>();
+        if (dp.getAddressLine1() != null) lines.add(dp.getAddressLine1());
+        if (dp.getAddressLine2() != null) lines.add(dp.getAddressLine2());
+        StringBuilder loc = new StringBuilder();
+        for (String part : new String[]{dp.getCity(), dp.getDistrict(), dp.getState()}) {
+            if (part != null && !part.isBlank()) {
+                if (loc.length() > 0) loc.append(", ");
+                loc.append(part.trim());
+            }
+        }
+        if (dp.getPincode() != null && !dp.getPincode().isBlank()) loc.append(loc.length() > 0 ? " - " : "").append(dp.getPincode().trim());
+        if (loc.length() > 0) lines.add(loc.toString());
+        return lines.isEmpty() ? null : String.join("\n", lines);
+    }
+
+    private String invoicePrefix(Long dealerId) {
+        DealerProfile dp = profileOf(dealerId);
+        return dp != null ? dp.getInvoicePrefix() : null;
+    }
+
+    private DealerProfile profileOf(Long dealerId) {
+        return dealerId == null ? null : dealerProfileRepository.findByDealerId(dealerId).orElse(null);
+    }
+
+    @Transactional
+    public InvoiceDetailResponse updateDetails(Long id, InvoiceDetailsUpdateRequest req, Long dealerId) {
+        Invoice inv = findOwned(id, dealerId);
+        if ("CANCELLED".equals(inv.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Invoice is cancelled");
+        }
+        if (req.getGatePassNumber() != null) inv.setGatePassNumber(req.getGatePassNumber());
+        if (req.getGatePassDate() != null) {
+            inv.setGatePassDate(req.getGatePassDate().isBlank() ? null : parseDate(req.getGatePassDate()));
+        }
+        if (req.getIrn() != null) inv.setIrn(req.getIrn());
+        if (req.getAckNumber() != null) inv.setAckNumber(req.getAckNumber());
+        if (req.getAckDate() != null) inv.setAckDate(req.getAckDate());
+        if (req.getSignedQr() != null) inv.setSignedQr(req.getSignedQr());
+        inv.getLineItems().size();
+        return new InvoiceDetailResponse(invoiceRepository.save(inv));
+    }
+
+    private static LocalDate parseDate(String v) {
+        try {
+            return LocalDate.parse(v.trim(), DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid date, expected YYYY-MM-DD: " + v);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -434,7 +559,7 @@ public class InvoiceService {
         jc.getBilling();
 
         Invoice draft = new Invoice();
-        populateFromJobCard(draft, jc);
+        populateFromJobCard(draft, jc, profileOf(jc.getDealerId()));
         try {
             return ProformaPdfGenerator.generate(draft, LocalDate.now());
         } catch (Exception e) {

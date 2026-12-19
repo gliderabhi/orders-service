@@ -36,6 +36,9 @@ public class CreateJobCardRequest {
     private Double adjustments;
     private String warrantyExpired;
     private String nextServiceDate;
+    private String customerPoNumber;
+    private String customerPoDate;
+    private String specialObservations;
 
     @Valid
     private List<LabourItemData> labourItems = new ArrayList<>();
@@ -64,6 +67,13 @@ public class CreateJobCardRequest {
         private String customerGstin;
         private String pan;
         private String accountCode;
+        private String fatherName;
+        private String customerType;
+        private String pincode;
+        private String state;
+        private String stateCode;
+        private String billingAddress;
+        private String keyAccountNumber;
         private String loyaltyMemberNumber;
         private Integer loyaltyPoints;
         private String loyaltyTier;
@@ -86,6 +96,9 @@ public class CreateJobCardRequest {
         private String engineNo;
         private String color;
         private String fuelType;
+        private String insuranceCompany;
+        private String insuranceType;
+        private String insuranceExpiryDate;
     }
 
     @Data
@@ -105,6 +118,12 @@ public class CreateJobCardRequest {
 
         private Double cgstRate;
         private Double sgstRate;
+
+        private Double discountPercent;
+        private Double campaignDiscountPercent;
+        private Double extraCharge;
+        private Double insuranceLiabilityPercent;
+        private String floatFlag;
     }
 
     @Data
@@ -127,6 +146,12 @@ public class CreateJobCardRequest {
 
         private Double cgstRate;
         private Double sgstRate;
+
+        private Double discountPercent;
+        private Double campaignDiscountPercent;
+        private Double extraCharge;
+        private Double insuranceLiabilityPercent;
+        private String floatFlag;
     }
 
     @Data

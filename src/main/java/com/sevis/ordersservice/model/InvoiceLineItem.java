@@ -47,4 +47,17 @@ public class InvoiceLineItem {
     private Double sgstAmount;
     @Column(columnDefinition = "decimal(14,2)")
     private Double totalAmount;
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double discountPercent;
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double campaignDiscountPercent;
+    @Column(columnDefinition = "decimal(14,2)")
+    private Double extraCharge;
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double insuranceLiabilityPercent;
+    private String floatFlag = "N";
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double igstRate;
+    @Column(columnDefinition = "decimal(14,2)")
+    private Double igstAmount;
 }

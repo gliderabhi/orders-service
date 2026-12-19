@@ -177,6 +177,10 @@ public class ProformaPdfGenerator {
         text(reg, 7.5f, "on " + generatedOn.format(DATE_FMT), 417.15f, FOOT_BASE);
     }
 
+    private boolean interState() {
+        return inv.getLineItems() != null && inv.getLineItems().stream().anyMatch(li -> z(li.getIgstAmount()) > 0);
+    }
+
     private float drawFirstPageHeader() throws IOException {
         textCenter(bold, 12f, "Proforma Invoice", W / 2f, 81.57f);
         textCenter(reg, 8f, "Issued under GST Invoice Rules", W / 2f, 92.48f);
@@ -189,7 +193,12 @@ public class ProformaPdfGenerator {
 
         List<String> left = new ArrayList<>();
         left.add(c != null ? s(c.getName()) : "");
+        if (c != null && notBlank(c.getFatherName())) left.add("S/O " + c.getFatherName());
         if (c != null && notBlank(c.getAddress())) left.addAll(wrapWords(c.getAddress(), 240f, reg, 7.5f));
+        if (c != null && (notBlank(c.getPincode()) || notBlank(c.getState()))) {
+            String st = notBlank(c.getState()) ? c.getState() + (notBlank(c.getStateCode()) ? "(" + c.getStateCode() + ")" : "") : "";
+            left.add((notBlank(c.getPincode()) ? c.getPincode() + " " : "") + st);
+        }
         left.add("Phone No (Res,Off,Mob): " + (c != null ? s(c.getPhone()) : ""));
         left.add("Customer GSTIN : " + (notBlank(inv.getCustomerGstin()) ? inv.getCustomerGstin()
                 : c != null ? s(c.getCustomerGstin()) : ""));
@@ -205,6 +214,10 @@ public class ProformaPdfGenerator {
         right.add("Kms. : " + (inv.getKms() != null ? inv.getKms() : ""));
         right.add("Warranty Expired : " + s(inv.getWarrantyExpired()));
         right.add("Dealer GSTIN : " + s(inv.getDealerGstin()));
+        if (notBlank(inv.getCustomerPoNumber())) {
+            right.add("Customer P.O. No - Date : " + inv.getCustomerPoNumber()
+                    + (inv.getCustomerPoDate() != null ? " - " + inv.getCustomerPoDate().format(DATE_FMT) : ""));
+        }
 
         float step = 10.125f;
         float ly = 133.92f;
@@ -234,8 +247,8 @@ public class ProformaPdfGenerator {
             drawCentered(bold, h.split("\\|"), (E[i] + E[i + 1]) / 2f + 0.365f, mid, 8.0625f);
         }
         float groupMid = top + 13.32f / 2f;
-        drawCentered(bold, new String[]{"CGST"}, (E[C_CGST_R] + E[C_CGST_A + 1]) / 2f + 0.365f, groupMid, 8.0625f);
-        drawCentered(bold, new String[]{"SGST/UTGST"}, (E[C_SGST_R] + E[C_SGST_A + 1]) / 2f + 0.365f, groupMid, 8.0625f);
+        drawCentered(bold, new String[]{interState() ? "IGST" : "CGST"}, (E[C_CGST_R] + E[C_CGST_A + 1]) / 2f + 0.365f, groupMid, 8.0625f);
+        if (!interState()) drawCentered(bold, new String[]{"SGST/UTGST"}, (E[C_SGST_R] + E[C_SGST_A + 1]) / 2f + 0.365f, groupMid, 8.0625f);
         float subMid = top + 13.32f + (HDR_H - 13.32f) / 2f;
         for (int col : new int[]{C_CGST_R, C_SGST_R}) {
             drawCentered(bold, new String[]{"Rate", "%"}, (E[col] + E[col + 1]) / 2f + 0.365f, subMid, 8.0625f);
@@ -268,10 +281,11 @@ public class ProformaPdfGenerator {
         raw[C_DISCPCT] = "";
         raw[C_INS] = "";
         raw[C_TAXABLE] = num(z(li.getTaxableAmount()));
-        raw[C_CGST_R] = num(z(li.getCgstRate()));
-        raw[C_CGST_A] = num(z(li.getCgstAmount()));
-        raw[C_SGST_R] = num(z(li.getSgstRate()));
-        raw[C_SGST_A] = num(z(li.getSgstAmount()));
+        boolean igst = interState();
+        raw[C_CGST_R] = num(z(igst ? li.getIgstRate() : li.getCgstRate()));
+        raw[C_CGST_A] = num(z(igst ? li.getIgstAmount() : li.getCgstAmount()));
+        raw[C_SGST_R] = igst ? "" : num(z(li.getSgstRate()));
+        raw[C_SGST_A] = igst ? "" : num(z(li.getSgstAmount()));
         raw[C_TOTAL] = num(Math.round(z(li.getTotalAmount())));
 
         List<List<String>> cells = new ArrayList<>();
@@ -306,7 +320,7 @@ public class ProformaPdfGenerator {
     private Totals totals(List<InvoiceLineItem> items) {
         double partsTaxable = 0, jobsTaxable = 0, taxParts = 0, taxJobs = 0, discParts = 0, discJobs = 0;
         for (InvoiceLineItem li : items) {
-            double tax = z(li.getCgstAmount()) + z(li.getSgstAmount());
+            double tax = z(li.getCgstAmount()) + z(li.getSgstAmount()) + z(li.getIgstAmount());
             if (isPart(li)) {
                 partsTaxable += z(li.getTaxableAmount());
                 taxParts += tax;

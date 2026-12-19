@@ -31,6 +31,9 @@ public class Vehicle {
     private String engineNo;
     private String color;
     private String fuelType;  // PETROL, DIESEL, CNG, ELECTRIC, HYBRID
+    private String insuranceCompany;
+    private String insuranceType;
+    private java.time.LocalDate insuranceExpiryDate;
 
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)

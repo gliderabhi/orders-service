@@ -21,6 +21,16 @@ public class JobCardDetailResponse {
     private final String advisorName;
     private final String dateIn;
     private final String dateOut;
+    private final String externalJobCardNumber;
+    private final String customerPoNumber;
+    private final String customerPoDate;
+    private final String specialObservations;
+    private final String placeOfSupply;
+    private final String nextServiceDate;
+    private final String warrantyExpired;
+    private final String paymentMethod;
+    private final String preparedBy;
+    private final JobCardInfo jobCard;
 
     private final CustomerInfo customer;
     private final VehicleInfo vehicle;
@@ -44,6 +54,17 @@ public class JobCardDetailResponse {
         this.dateIn             = jc.getDateIn() != null ? jc.getDateIn().toString() : null;
         this.dateOut            = jc.getDateOut() != null ? jc.getDateOut().toString() : null;
 
+        this.externalJobCardNumber = jc.getExternalJobCardNumber();
+        this.customerPoNumber   = jc.getCustomerPoNumber();
+        this.customerPoDate     = jc.getCustomerPoDate() != null ? jc.getCustomerPoDate().toString() : null;
+        this.specialObservations = jc.getSpecialObservations();
+        this.placeOfSupply      = jc.getPlaceOfSupply();
+        this.nextServiceDate    = jc.getNextServiceDate();
+        this.warrantyExpired    = jc.getWarrantyExpired();
+        this.paymentMethod      = jc.getPaymentMethod();
+        this.preparedBy         = jc.getPreparedBy();
+        this.jobCard            = new JobCardInfo(jc);
+
         this.customer = new CustomerInfo(jc.getCustomer());
         this.vehicle  = new VehicleInfo(jc.getVehicle());
 
@@ -65,12 +86,47 @@ public class JobCardDetailResponse {
     // ── Nested info classes ───────────────────────────────────────────────────
 
     @Getter
+    public static class JobCardInfo {
+        private final String externalJobCardNumber;
+        private final String customerPoNumber;
+        private final String customerPoDate;
+        private final String specialObservations;
+        private final String placeOfSupply;
+        private final String nextServiceDate;
+        private final String warrantyExpired;
+        private final String paymentMethod;
+        private final String preparedBy;
+
+        public JobCardInfo(JobCard jc) {
+            this.externalJobCardNumber = jc.getExternalJobCardNumber();
+            this.customerPoNumber      = jc.getCustomerPoNumber();
+            this.customerPoDate        = jc.getCustomerPoDate() != null ? jc.getCustomerPoDate().toString() : null;
+            this.specialObservations   = jc.getSpecialObservations();
+            this.placeOfSupply         = jc.getPlaceOfSupply();
+            this.nextServiceDate       = jc.getNextServiceDate();
+            this.warrantyExpired       = jc.getWarrantyExpired();
+            this.paymentMethod         = jc.getPaymentMethod();
+            this.preparedBy            = jc.getPreparedBy();
+        }
+    }
+
+    @Getter
     public static class CustomerInfo {
         private final Long id;
         private final String name;
         private final String phone;
         private final String email;
         private final String address;
+        private final String fatherName;
+        private final String customerType;
+        private final String customerGstin;
+        private final String pan;
+        private final String accountCode;
+        private final String pincode;
+        private final String state;
+        private final String stateCode;
+        private final String billingAddress;
+        private final String keyAccountNumber;
 
         public CustomerInfo(Customer c) {
             this.id      = c.getId();
@@ -78,6 +134,16 @@ public class JobCardDetailResponse {
             this.phone   = c.getPhone();
             this.email   = c.getEmail();
             this.address = c.getAddress();
+            this.fatherName = c.getFatherName();
+            this.customerType = c.getCustomerType() != null ? c.getCustomerType() : "INDIVIDUAL";
+            this.customerGstin = c.getCustomerGstin();
+            this.pan = c.getPan();
+            this.accountCode = c.getAccountCode();
+            this.pincode = c.getPincode();
+            this.state = c.getState();
+            this.stateCode = c.getStateCode();
+            this.billingAddress = c.getBillingAddress();
+            this.keyAccountNumber = c.getKeyAccountNumber();
         }
     }
 
@@ -93,6 +159,9 @@ public class JobCardDetailResponse {
         private final String engineNo;
         private final String color;
         private final String fuelType;
+        private final String insuranceCompany;
+        private final String insuranceType;
+        private final String insuranceExpiryDate;
 
         public VehicleInfo(Vehicle v) {
             this.id        = v.getId();
@@ -105,6 +174,9 @@ public class JobCardDetailResponse {
             this.engineNo  = v.getEngineNo();
             this.color     = v.getColor();
             this.fuelType  = v.getFuelType();
+            this.insuranceCompany = v.getInsuranceCompany();
+            this.insuranceType = v.getInsuranceType();
+            this.insuranceExpiryDate = v.getInsuranceExpiryDate() != null ? v.getInsuranceExpiryDate().toString() : null;
         }
     }
 
@@ -117,6 +189,11 @@ public class JobCardDetailResponse {
         private final String technicianName;
         private final double quantity;
         private final double rate;
+        private final Double discountPercent;
+        private final Double campaignDiscountPercent;
+        private final Double extraCharge;
+        private final Double insuranceLiabilityPercent;
+        private final String floatFlag;
         private final double amount;
 
         public LabourItemInfo(JobCardLabour l) {
@@ -128,6 +205,11 @@ public class JobCardDetailResponse {
             this.quantity        = l.getQuantity();
             this.rate            = l.getRate();
             this.amount          = l.getAmount();
+            this.discountPercent = l.getDiscountPercent();
+            this.campaignDiscountPercent = l.getCampaignDiscountPercent();
+            this.extraCharge = l.getExtraCharge();
+            this.insuranceLiabilityPercent = l.getInsuranceLiabilityPercent();
+            this.floatFlag = l.getFloatFlag() != null ? l.getFloatFlag() : "N";
         }
     }
 
@@ -139,6 +221,11 @@ public class JobCardDetailResponse {
         private final String partType;
         private final double quantity;
         private final double unitPrice;
+        private final Double discountPercent;
+        private final Double campaignDiscountPercent;
+        private final Double extraCharge;
+        private final Double insuranceLiabilityPercent;
+        private final String floatFlag;
         private final double totalPrice;
 
         public PartItemInfo(JobCardPart p) {
@@ -149,6 +236,11 @@ public class JobCardDetailResponse {
             this.quantity    = p.getQuantity();
             this.unitPrice   = p.getUnitPrice();
             this.totalPrice  = p.getTotalPrice();
+            this.discountPercent = p.getDiscountPercent();
+            this.campaignDiscountPercent = p.getCampaignDiscountPercent();
+            this.extraCharge = p.getExtraCharge();
+            this.insuranceLiabilityPercent = p.getInsuranceLiabilityPercent();
+            this.floatFlag = p.getFloatFlag() != null ? p.getFloatFlag() : "N";
         }
     }
 

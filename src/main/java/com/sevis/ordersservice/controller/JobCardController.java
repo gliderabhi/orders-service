@@ -3,6 +3,7 @@ package com.sevis.ordersservice.controller;
 import com.sevis.ordersservice.dto.request.AncillaryItemRequest;
 import com.sevis.ordersservice.dto.request.BillingUpdateRequest;
 import com.sevis.ordersservice.dto.request.CreateJobCardRequest;
+import com.sevis.ordersservice.dto.request.JobCardDetailsUpdateRequest;
 import com.sevis.ordersservice.dto.request.LabourItemRequest;
 import com.sevis.ordersservice.dto.request.PartItemRequest;
 import com.sevis.ordersservice.dto.response.InvoiceDetailResponse;
@@ -127,6 +128,16 @@ public class JobCardController {
         Caller caller = Caller.current();
         caller.requireManagement();
         return ResponseEntity.ok(jobCardService.updateBilling(id, req, caller.scope()));
+    }
+
+    @PatchMapping("/{id}/details")
+    public ResponseEntity<JobCardDetailResponse> updateDetails(
+            @PathVariable Long id,
+            @RequestBody JobCardDetailsUpdateRequest req
+    ) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return ResponseEntity.ok(jobCardService.updateDetails(id, req, caller.scope()));
     }
 
     // ── Generate / update invoice from job card ───────────────────────────────

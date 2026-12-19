@@ -63,6 +63,33 @@ public class Invoice {
     private String insuranceExpiryDate;
     private String nextServiceDate;
     private String warrantyExpired;
+    private String customerName;
+    private String customerFatherName;
+    @Column(length = 500)
+    private String customerAddress;
+    @Column(length = 500)
+    private String customerBillingAddress;
+    private String customerPincode;
+    private String customerState;
+    private String customerStateCode;
+    private String customerType;
+    private String keyAccountNumber;
+    private String customerPhone;
+    @Column(length = 500)
+    private String dealerAddress;
+    private String dealerStateCode;
+    private String courtCity;
+    private String customerPoNumber;
+    private LocalDate customerPoDate;
+    @Column(columnDefinition = "TEXT")
+    private String specialObservations;
+    private String gatePassNumber;
+    private LocalDate gatePassDate;
+    private String irn;
+    private String ackNumber;
+    private String ackDate;
+    @Column(columnDefinition = "TEXT")
+    private String signedQr;
 
     @Column(columnDefinition = "decimal(14,2)")
     private Double partsNetTaxableAmount;

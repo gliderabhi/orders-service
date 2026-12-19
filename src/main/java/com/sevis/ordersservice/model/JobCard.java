@@ -83,6 +83,10 @@ public class JobCard {
     private Double adjustments;
     private String warrantyExpired;
     private String nextServiceDate;
+    private String customerPoNumber;
+    private LocalDate customerPoDate;
+    @Column(columnDefinition = "TEXT")
+    private String specialObservations;
 
     @OneToMany(mappedBy = "jobCard", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Invoice> invoices = new ArrayList<>();

@@ -2,6 +2,7 @@ package com.sevis.ordersservice.controller;
 
 import com.sevis.common.security.Caller;
 import com.sevis.ordersservice.dto.request.CancelInvoiceRequest;
+import com.sevis.ordersservice.dto.request.InvoiceDetailsUpdateRequest;
 import com.sevis.ordersservice.dto.request.PaymentRequest;
 import com.sevis.ordersservice.dto.response.InvoiceDetailResponse;
 import com.sevis.ordersservice.dto.response.OutstandingResponse;
@@ -70,6 +71,13 @@ public class InvoiceController {
         Caller caller = Caller.current();
         caller.requireManagement();
         return invoiceService.cancel(id, req != null ? req.getReason() : null, caller.scope());
+    }
+
+    @PatchMapping("/{id}/details")
+    public InvoiceDetailResponse updateDetails(@PathVariable Long id, @RequestBody InvoiceDetailsUpdateRequest req) {
+        Caller caller = Caller.current();
+        caller.requireManagement();
+        return invoiceService.updateDetails(id, req, caller.scope());
     }
 
     @GetMapping("/job-card/{jobCardId}")

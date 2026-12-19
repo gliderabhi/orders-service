@@ -39,6 +39,15 @@ public class JobCardPart {
     private Double cgstRate;
     @Column(columnDefinition = "decimal(5,2)")
     private Double sgstRate;
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double discountPercent;
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double campaignDiscountPercent;
+    @Column(columnDefinition = "decimal(14,2)")
+    private Double extraCharge;
+    @Column(columnDefinition = "decimal(5,2)")
+    private Double insuranceLiabilityPercent;
+    private String floatFlag = "N";
 
     @Column(name = "stock_ref_key", length = 64)
     private String stockRefKey;

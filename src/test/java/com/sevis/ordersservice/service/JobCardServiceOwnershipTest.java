@@ -30,6 +30,7 @@ class JobCardServiceOwnershipTest {
     @Mock private InvoiceService invoiceService;
     @Mock private NumberSequenceService numberSequenceService;
     @Mock private StockClient stockClient;
+    @Mock private com.sevis.ordersservice.repository.DealerProfileRepository dealerProfileRepository;
     @Mock private com.sevis.ordersservice.repository.JobCardStatusHistoryRepository statusHistoryRepository;
     @Spy private org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class));
     @InjectMocks private JobCardService service;
