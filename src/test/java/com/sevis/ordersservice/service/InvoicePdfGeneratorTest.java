@@ -71,7 +71,7 @@ class InvoicePdfGeneratorTest {
         assertTrue(t.contains("GP-77"));
         assertTrue(t.contains("02/12/2026"));
         assertTrue(t.contains("S/O SHYAM"));
-        assertTrue(t.contains("Maharashtra(27)"));
+        assertTrue(t.contains("MH, 831001, IN"));
         assertTrue(t.contains("PO-9"));
         assertTrue(t.contains("handle with care"));
         assertTrue(t.contains("IGST"));

@@ -344,14 +344,11 @@ public class InvoicePdfGenerator {
 
     private static float drawPage1Header(PDPageContentStream cs, Invoice inv,
                                         PDType1Font bold, PDType1Font reg) throws IOException {
-        Customer cust = inv.getCustomer();
         JobCard jc    = inv.getJobCard();
         Vehicle v     = jc != null ? jc.getVehicle() : null;
 
         textCenter(cs, bold, 14f, "TAX INVOICE", W / 2f, 692.30f, BLACK);
         textCenter(cs, reg, 9f, "Issued under GST Invoice Rules", W / 2f, 680.80f, BLACK);
-        text(cs, reg, 9f, "Original    :For Recipient", 420.53f, 680.80f, BLACK);
-        text(cs, reg, 9f, "Duplicate :For Supplier", 420.79f, 670.49f, BLACK);
 
         float dy = 670.40f;
         if (notBlank(inv.getDealerName())) {
@@ -367,13 +364,16 @@ public class InvoicePdfGenerator {
             textCenter(cs, reg, size, addr, W / 2f, dy, BLACK);
         }
 
-        drawEinvoiceAndBadge(cs, inv, bold, reg);
+        float origX = 613f - width(reg, "Original    :For Recipient");
+        text(cs, reg, 9f, "Original    :For Recipient", origX, dy - 16f, BLACK);
+        text(cs, reg, 9f, "Duplicate :For Supplier", origX + width(reg, "Original    ") - width(reg, "Duplicate "), dy - 26.4f, BLACK);
 
-        List<LeftLine> left = customerBlock(inv, reg);
-        float leftLast = 642.78f - 10.41f * (left.size() - 1);
-        boolean companyBlock = isCompanyBlock(inv);
+        float startY = dy - 43f;
+        drawEinvoiceAndBadge(cs, inv, bold, reg, startY);
 
-        float ry = 642.78f;
+        List<String> left = customerBlock(inv, reg);
+
+        float ry = startY;
         text(cs, reg, 9f, "Invoice No : " + coalesce(inv.getInvoiceNumber(), "-"), 312.24f, ry, BLACK); ry -= 10.40f;
         text(cs, reg, 9f, "Invoice Date :" + d(inv.getInvoiceDate()), 312.24f, ry, BLACK); ry -= 10.41f;
         String modelStr = v != null ? coalesce(v.getModel(), "") : "";
@@ -401,34 +401,40 @@ public class InvoicePdfGenerator {
         text(cs, reg, 9f, "Dealer GSTIN : " + s(inv.getDealerGstin()), 312.09f, ry, BLACK); ry -= 10.40f;
         text(cs, reg, 9f, "Next Service Date * : " + s(inv.getNextServiceDate()), 312.08f, ry, BLACK);
 
-        float ly = 642.78f;
-        for (LeftLine l : left) {
-            if (!l.text().isEmpty()) text(cs, reg, 9f, l.text(), l.x(), ly, BLACK);
+        float ly = startY;
+        for (String l : left) {
+            if (!l.isEmpty()) text(cs, reg, 9f, l, 14.80f, ly, BLACK);
             ly -= 10.41f;
         }
-        float rightGap = ry - HDR_TOP;
-        float tableTop = Math.min(HDR_TOP, ry - rightGap);
-        float leftGap = companyBlock ? rightGap : 14.4f;
-        tableTop = Math.min(tableTop, leftLast - leftGap);
-        if (!companyBlock) {
-            text(cs, reg, 9f, "PAN : " + pick(inv.getCustomerPan(), cust != null ? cust.getPan() : null), 15.09f, tableTop + 4f, BLACK);
+        float leftLast = startY - 10.41f * (left.size() - 1);
+        return Math.min(HDR_TOP, Math.min(ry, leftLast) - 12.9f);
+    }
+
+    private static final String[][] STATES = {
+        {"01", "JK", "JAMMU AND KASHMIR"}, {"02", "HP", "HIMACHAL PRADESH"}, {"03", "PB", "PUNJAB"}, {"04", "CH", "CHANDIGARH"},
+        {"05", "UK", "UTTARAKHAND"}, {"06", "HR", "HARYANA"}, {"07", "DL", "DELHI"}, {"08", "RJ", "RAJASTHAN"},
+        {"09", "UP", "UTTAR PRADESH"}, {"10", "BR", "BIHAR"}, {"11", "SK", "SIKKIM"}, {"12", "AR", "ARUNACHAL PRADESH"},
+        {"13", "NL", "NAGALAND"}, {"14", "MN", "MANIPUR"}, {"15", "MZ", "MIZORAM"}, {"16", "TR", "TRIPURA"},
+        {"17", "ML", "MEGHALAYA"}, {"18", "AS", "ASSAM"}, {"19", "WB", "WEST BENGAL"}, {"20", "JH", "JHARKHAND"},
+        {"21", "OD", "ODISHA"}, {"22", "CG", "CHHATTISGARH"}, {"23", "MP", "MADHYA PRADESH"}, {"24", "GJ", "GUJARAT"},
+        {"26", "DN", "DADRA AND NAGAR HAVELI AND DAMAN AND DIU"}, {"27", "MH", "MAHARASHTRA"}, {"29", "KA", "KARNATAKA"},
+        {"30", "GA", "GOA"}, {"31", "LD", "LAKSHADWEEP"}, {"32", "KL", "KERALA"}, {"33", "TN", "TAMIL NADU"},
+        {"34", "PY", "PUDUCHERRY"}, {"35", "AN", "ANDAMAN AND NICOBAR ISLANDS"}, {"36", "TS", "TELANGANA"},
+        {"37", "AP", "ANDHRA PRADESH"}, {"38", "LA", "LADAKH"}
+    };
+
+    private static String stateAbbr(String stateName, String stateCode) {
+        String n = s(stateName).trim().toUpperCase().replaceAll("\\(.*\\)", "").trim();
+        String c = s(stateCode).trim();
+        for (String[] st : STATES) {
+            if (st[0].equals(c) || st[1].equalsIgnoreCase(c) || (!n.isEmpty() && (st[2].equals(n) || st[1].equals(n)))) return st[1];
         }
-        return tableTop;
+        return "";
     }
 
-    private record LeftLine(String text, float x) {}
-
-    private static boolean isCompanyBlock(Invoice inv) {
+    private static List<String> customerBlock(Invoice inv, PDType1Font reg) throws IOException {
         Customer cust = inv.getCustomer();
-        return "COMPANY".equalsIgnoreCase(pick(inv.getCustomerType(), cust != null ? cust.getCustomerType() : null))
-                || notBlank(pick(inv.getCustomerBillingAddress(), cust != null ? cust.getBillingAddress() : null))
-                || notBlank(pick(inv.getCustomerGstin(), cust != null ? cust.getCustomerGstin() : null));
-    }
-
-    private static List<LeftLine> customerBlock(Invoice inv, PDType1Font reg) throws IOException {
-        Customer cust = inv.getCustomer();
-        List<LeftLine> out = new ArrayList<>();
-        boolean company = isCompanyBlock(inv);
+        List<String> out = new ArrayList<>();
         String name = pick(inv.getCustomerName(), cust != null ? cust.getName() : null);
         String father = pick(inv.getCustomerFatherName(), cust != null ? cust.getFatherName() : null);
         String address = pick(inv.getCustomerAddress(), cust != null ? cust.getAddress() : null);
@@ -444,53 +450,41 @@ public class InvoicePdfGenerator {
         if (stateCode.isEmpty()) stateCode = s(GstinValidator.stateCodeOf(pos));
         String state = pick(inv.getCustomerState(), cust != null ? cust.getState() : null).trim();
         if (state.isEmpty() && pos.contains("-")) state = pos.substring(pos.indexOf('-') + 1).trim();
-        String stateStr = state.isEmpty() ? "" : state + (stateCode.isEmpty() ? "" : "(" + stateCode + ")");
-        if (stateStr.isEmpty() && !stateCode.isEmpty()) stateStr = "(" + stateCode + ")";
+        String abbr = stateAbbr(state, stateCode);
 
-        List<String> addrLines = addressLines(withKeyAccount(address, ka, pincode), reg);
-        out.add(new LeftLine(name.toUpperCase(), 14.40f));
-        if (notBlank(father)) out.add(new LeftLine("S/O " + father, 14.80f));
-        for (String l : addrLines) out.add(new LeftLine(l, 14.80f));
-        if (!company) addPinState(out, address, pincode, stateStr);
-        String phoneLine = "Phone No (Res,Off,Mob): , , " + phone;
-        if (company) {
-            out.add(new LeftLine(phoneLine, 15.09f));
-            out.add(new LeftLine("A/C Code: " + acCode, 14.40f));
-            out.add(new LeftLine("", 14.40f));
-            out.add(new LeftLine("Account Address", 14.40f));
-            if (notBlank(billing)) {
-                for (String l : addressLines(withKeyAccount(billing, ka, pincode), reg)) out.add(new LeftLine(l, 14.80f));
-            } else {
-                for (String l : addrLines) out.add(new LeftLine(l, 14.80f));
-                addPinState(out, address, pincode, stateStr);
-            }
-            out.add(new LeftLine(phoneLine, 15.09f));
-            out.add(new LeftLine("Customer GSTIN : " + gstin, 14.85f));
-            out.add(new LeftLine("A/C Code: " + acCode, 14.40f));
-            out.add(new LeftLine("Place of Supply: " + pos, 15.09f));
-        } else {
-            out.add(new LeftLine(phoneLine, 15.09f));
-            out.add(new LeftLine("Customer GSTIN : " + gstin, 14.85f));
-            out.add(new LeftLine("A/C Code : " + acCode, 14.40f));
-            out.add(new LeftLine("Place of Supply: " + pos, 15.09f));
-        }
+        List<String> addrLines = addressLines(fullAddress(address, abbr, pincode, ka), reg);
+        String phoneLine = "Phone No (Res,Off,Mob): " + phone;
+        out.add(name.toUpperCase());
+        if (notBlank(father)) out.add("S/O " + father);
+        out.addAll(addrLines);
+        out.add(phoneLine);
+        out.add("A/C Code: " + acCode);
+        out.add("");
+        out.add("Account Address");
+        out.addAll(notBlank(billing) ? addressLines(fullAddress(billing, abbr, pincode, ka), reg) : addrLines);
+        out.add(phoneLine);
+        out.add("Customer GSTIN : " + gstin);
+        out.add("A/C Code: " + acCode);
+        out.add("Place of Supply: " + pos);
         return out;
     }
 
-    private static void addPinState(List<LeftLine> out, String address, String pincode, String stateStr) {
-        String a = s(address);
-        if (notBlank(pincode) && !a.contains(pincode)) {
-            out.add(new LeftLine(locality(a) + (locality(a).isEmpty() ? "" : ", ") + pincode, 14.80f));
-        }
-        if (notBlank(stateStr) && !a.contains(stateStr)) out.add(new LeftLine(stateStr, 14.80f));
-    }
-
-    private static String locality(String address) {
-        String[] groups = address.replace("\n", ",").split(",");
-        String first = groups.length > 0 ? groups[0].trim() : "";
-        if (first.regionMatches(true, 0, "AT-", 0, 3)) return first.substring(3).trim();
-        for (int i = groups.length - 1; i >= 0; i--) if (!groups[i].trim().isEmpty()) return groups[i].trim();
-        return "";
+    private static String fullAddress(String address, String abbr, String pincode, String ka) {
+        String base = s(address).trim();
+        String flat = base.replaceAll("\\s*\\n\\s*", ",");
+        List<String> tokens = new ArrayList<>();
+        for (String t : flat.split(",")) tokens.add(t.trim().toUpperCase());
+        boolean pinPresent = notBlank(pincode) && base.contains(pincode);
+        if (notBlank(ka) && !base.contains(ka) && pinPresent) base = withKeyAccount(base, ka, pincode);
+        List<String> extra = new ArrayList<>();
+        if (notBlank(abbr) && !tokens.contains(abbr)) extra.add(abbr);
+        if (notBlank(pincode) && !pinPresent) extra.add(pincode);
+        if (notBlank(ka) && !base.contains(ka)) extra.add("KEY ACCOUNT" + ka);
+        if (!tokens.contains("IN")) extra.add("IN");
+        if (extra.isEmpty()) return base;
+        String tail = String.join(", ", extra);
+        if (base.isEmpty()) return tail;
+        return base + (base.endsWith(",") ? " " : ", ") + tail;
     }
 
     private static String withKeyAccount(String address, String ka, String pincode) {
@@ -532,14 +526,14 @@ public class InvoicePdfGenerator {
         return f.getStringWidth(safe(t)) / 1000f * 9f;
     }
 
-    private static void drawEinvoiceAndBadge(PDPageContentStream cs, Invoice inv, PDType1Font bold, PDType1Font reg) throws IOException {
+    private static void drawEinvoiceAndBadge(PDPageContentStream cs, Invoice inv, PDType1Font bold, PDType1Font reg, float startY) throws IOException {
         if (notBlank(inv.getIrn())) {
             text(cs, reg, 8f, "IRN: " + inv.getIrn(), 14.40f, 760f, BLACK);
             text(cs, reg, 8f, "Ack No: " + s(inv.getAckNumber()) + "   Ack Date: " + s(inv.getAckDate()), 14.40f, 750f, BLACK);
             drawQr(cs, notBlank(inv.getSignedQr()) ? inv.getSignedQr() : inv.getIrn(), 566f, 706f, 66f);
         }
         if (notBlank(inv.getKeyAccountNumber()) && GstinValidator.isValid(inv.getCustomerGstin())) {
-            float x = 586f, y = 668f, w = 44f, h = 30f, c = 6f;
+            float x = 586f, w = 44f, h = 30f, c = 6f, y = startY + 8f - h;
             cs.setStrokingColor(BLACK);
             cs.setLineWidth(0.8f);
             cs.moveTo(x + c, y);

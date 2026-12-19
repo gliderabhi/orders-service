@@ -155,7 +155,8 @@ class InvoicePdfLayoutTest {
         Line cust = find(lines, "TEST CUSTOMER");
         assertTrue(inv.baseline() < addr.baseline() - 5f);
         assertTrue(cust.baseline() < addr.baseline() - 5f);
-        assertTrue(orig.baseline() > addr.baseline() && dup.baseline() > addr.baseline());
+        assertTrue(orig.baseline() < addr.baseline() - 8f && dup.baseline() < orig.baseline());
+        assertTrue(orig.x() > 324f && dup.x() > 324f);
     }
 
     @Test
@@ -172,59 +173,87 @@ class InvoicePdfLayoutTest {
         assertTrue(text(InvoicePdfGenerator.generate(dms)).contains("Service Request Type : Free Service"));
     }
 
-    private static void assertLeftBlockClear(byte[] pdf, String lastLeft) throws IOException {
+    private static void assertLeftBlockClear(byte[] pdf) throws IOException {
         List<Line> all = lines(pdf).stream().filter(l -> l.page() == 1).toList();
         float tableTop = find(all, "HSN/SAC").baseline() + 23.5f;
-        List<Line> right = all.stream().filter(l -> l.x() >= 300f && l.baseline() < 650f && l.baseline() > tableTop).toList();
-        for (Line l : all) {
-            if (l.x() >= 300f || l.baseline() > 650f || l.baseline() < tableTop) continue;
+        Line addr = find(all, "SAMPLE DEALER ADDRESS");
+        Line orig = find(all, "Original");
+        Line dup = find(all, "Duplicate");
+        List<Line> header = all.stream().filter(l -> l.baseline() < addr.baseline() - 20f && l.baseline() > tableTop).toList();
+        List<Line> right = header.stream().filter(l -> l.x() >= 300f).toList();
+        List<Line> left = header.stream().filter(l -> l.x() < 300f).toList();
+        assertFalse(left.isEmpty());
+        for (Line l : left) {
             assertTrue(l.xEnd() < 311f, l.text() + " " + l.xEnd());
-            for (Line r : right) assertFalse(Math.abs(r.baseline() - l.baseline()) < 8f && r.x() < l.xEnd() && r.xEnd() > l.x(), l.text() + " vs " + r.text());
             assertTrue(l.baseline() > tableTop + 2f, l.text());
+            for (Line r : right) assertFalse(Math.abs(r.baseline() - l.baseline()) < 8f && r.x() < l.xEnd() && r.xEnd() > l.x(), l.text() + " vs " + r.text());
         }
-        assertTrue(find(all, lastLeft).baseline() > tableTop + 6f);
+        for (Line r : right) assertTrue(r.baseline() > tableTop + 2f, r.text());
+        assertTrue(orig.x() > 324f && dup.x() > 324f);
+        assertTrue(orig.baseline() < addr.baseline() && dup.baseline() < orig.baseline());
+        assertTrue(dup.baseline() > find(all, "Invoice No").baseline() + 8f);
+        for (Line l : header) assertFalse(Math.abs(l.baseline() - orig.baseline()) < 8f && l.x() < orig.xEnd() && l.xEnd() > orig.x(), l.text());
     }
 
     private static void assertInOrder(List<Line> lines, String... prefixes) {
         float prev = Float.MAX_VALUE;
         for (String p : prefixes) {
-            Line l = lines.stream().filter(x -> x.page() == 1 && x.x() < 300f && x.text().trim().startsWith(p)).findFirst().orElseThrow(() -> new AssertionError(p));
-            assertTrue(l.baseline() < prev, p + " " + l.baseline() + " !< " + prev);
+            float bound = prev;
+            Line l = lines.stream().filter(x -> x.page() == 1 && x.x() < 300f && x.baseline() < bound && x.text().trim().startsWith(p))
+                    .max(java.util.Comparator.comparing(Line::baseline)).orElseThrow(() -> new AssertionError(p));
             prev = l.baseline();
         }
     }
 
-    @Test
-    void individualCustomerBlockFollowsTataOrder() throws Exception {
-        byte[] pdf = InvoicePdfGenerator.generate(InvoicePdfGenerator.createSampleMultiInvoice());
-        List<Line> lines = lines(pdf);
-        assertInOrder(lines, "RAMESH KUMAR TEST", "S/O Mahesh Test", "AT- SAMPLEPUR, TESTPARA ,", "DEMOGANJ, DEMO-DISTRICT",
-                "SAMPLEPUR, 825000", "Jharkhand(20)", "Phone No (Res,Off,Mob): , , 9000000002", "Customer GSTIN :", "A/C Code : 1-ABCD123", "Place of Supply: 20-Jharkhand");
-        Line pan = lines.stream().filter(l -> l.page() == 1 && l.text().trim().startsWith("PAN :")).findFirst().orElseThrow();
-        Line pos = find(lines, "Place of Supply");
-        Line hsn = lines.stream().filter(l -> l.page() == 1 && l.text().trim().equals("HSN/SAC")).findFirst().orElseThrow();
-        assertTrue(pan.baseline() < pos.baseline() - 8f);
-        assertTrue(pan.baseline() > hsn.baseline() + 20f);
-        assertLeftBlockClear(pdf, "Place of Supply");
+    private static void assertNoBadgeOverlap(List<Line> lines) {
+        Line pan = lines.stream().filter(l -> l.page() == 1 && l.text().trim().startsWith("PAN :")).findFirst().orElse(null);
+        assertTrue(pan == null);
     }
 
     @Test
-    void companyCustomerBlockFollowsTataOrderAndStaysClearOfTable() throws Exception {
+    void individualCustomerBlockFollowsTataDmsOrder() throws Exception {
+        byte[] pdf = InvoicePdfGenerator.generate(InvoicePdfGenerator.createSampleMultiInvoice());
+        List<Line> lines = lines(pdf);
+        assertInOrder(lines, "RAMESH KUMAR TEST", "S/O Mahesh Test", "AT- SAMPLEPUR, TESTPARA ,", "DEMOGANJ, DEMO-DISTRICT, JH, 825000, IN",
+                "Phone No (Res,Off,Mob): 9000000002", "A/C Code: 1-ABCD123", "Account Address", "AT- SAMPLEPUR, TESTPARA ,",
+                "DEMOGANJ, DEMO-DISTRICT, JH, 825000, IN", "Phone No (Res,Off,Mob): 9000000002", "Customer GSTIN :", "A/C Code: 1-ABCD123", "Place of Supply: 20-Jharkhand");
+        assertEquals(1, lines.stream().filter(l -> l.page() == 1 && l.text().trim().startsWith("S/O")).count());
+        assertEquals(2, lines.stream().filter(l -> l.page() == 1 && l.x() < 300f && l.text().trim().startsWith("Phone No")).count());
+        assertEquals(1, lines.stream().filter(l -> l.page() == 1 && l.text().trim().equals("Account Address")).count());
+        assertNoBadgeOverlap(lines);
+        assertLeftBlockClear(pdf);
+    }
+
+    @Test
+    void companyCustomerBlockFollowsTataDmsOrderAndStaysClearOfTable() throws Exception {
         byte[] pdf = InvoicePdfGenerator.generate(InvoicePdfGenerator.createSampleMultiInvoice(true));
         List<Line> lines = lines(pdf);
         assertInOrder(lines, "SAMPLE TRADERS PRIVATE LIMITED", "12 SAMPLE PARK", "DEMO-DISTRICT JAMSHEDPUR,", "JHARKHAND 831001KEY ACCOUNT100000000001,",
-                "SAMPLEPUR, DEMO-DISTRICT, JH, 831001, IN", "Phone No (Res,Off,Mob): , , 9000000001", "A/C Code: A-1000001", "Account Address");
+                "SAMPLEPUR, DEMO-DISTRICT, JH, 831001, IN", "Phone No (Res,Off,Mob): 9000000001", "A/C Code: A-1000001", "Account Address",
+                "12 SAMPLE PARK", "DEMO-DISTRICT JAMSHEDPUR,", "JHARKHAND 831001KEY ACCOUNT100000000001,", "SAMPLEPUR, DEMO-DISTRICT, JH, 831001, IN",
+                "Phone No (Res,Off,Mob): 9000000001", "Customer GSTIN : 20ALXPD1799D2Z1", "A/C Code: A-1000001", "Place of Supply: 20-Jharkhand");
         List<Line> left = lines.stream().filter(l -> l.page() == 1 && l.x() < 300f).toList();
-        long phones = left.stream().filter(l -> l.text().trim().startsWith("Phone No")).count();
-        assertEquals(2, phones);
-        Line acct = find(left, "Account Address");
-        Line gstin = find(left, "Customer GSTIN : 20ALXPD1799D2Z1");
-        Line pos = find(left, "Place of Supply: 20-Jharkhand");
-        assertTrue(acct.baseline() > gstin.baseline() && gstin.baseline() > pos.baseline());
+        assertEquals(2, left.stream().filter(l -> l.text().trim().startsWith("Phone No")).count());
         assertTrue(left.stream().noneMatch(l -> l.text().trim().startsWith("PAN :")));
+        Line pos = find(left, "Place of Supply: 20-Jharkhand");
         Line hsn = lines.stream().filter(l -> l.page() == 1 && l.text().trim().equals("HSN/SAC")).findFirst().orElseThrow();
         assertTrue(pos.baseline() > hsn.baseline() + 30f);
-        assertLeftBlockClear(pdf, "Place of Supply");
+        Line badgeText = lines.stream().filter(l -> l.page() == 1 && l.text().trim().equals("KA")).findFirst().orElseThrow();
+        Line orig = find(lines, "Original");
+        Line dup = find(lines, "Duplicate");
+        assertTrue(badgeText.baseline() < dup.baseline() - 4f);
+        assertTrue(badgeText.x() > 560f);
+        assertNoBadgeOverlap(lines);
+        assertLeftBlockClear(pdf);
+        assertTrue(orig.xEnd() > 324f);
+    }
+
+    @Test
+    void individualWithKeyAccountInsertsItBeforeCountry() throws Exception {
+        Invoice inv = InvoicePdfGenerator.createSampleMultiInvoice();
+        inv.getCustomer().setKeyAccountNumber("100000000002");
+        List<Line> lines = lines(InvoicePdfGenerator.generate(inv));
+        assertTrue(lines.stream().anyMatch(l -> l.text().contains("KEY ACCOUNT100000000002")));
     }
 
     @Test
