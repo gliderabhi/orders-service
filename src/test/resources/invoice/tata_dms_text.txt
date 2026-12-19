@@ -1,0 +1,142 @@
+TAX INVOICE
+Issued under GST Invoice Rules Original    :For Recipient
+Duplicate :For Supplier
+ TEST CUSTOMER
+TEST CUSTOMER
+S/O TEST FATHER 
+AT- TESTVILLE, TESTPUR ,
+TESTDIST, TESTDIV
+TESTVILLE, 825406
+Jharkhand(20)
+Phone No (Res,Off,Mob): , , 9000000000
+Customer GSTIN : 
+A/C Code : 1-TEST000
+Place of Supply: 20-Jharkhand
+Invoice No : IIIEKA2627001569            
+Invoice Date :31/07/2026                              
+Model  : 5532.S                    
+Chassis No : MAT000000X0X00000
+Insurance Co : NATIONAL INSURANCE CO LTD
+Insurance Type :
+Insurance Expiry Date : 
+Kms. : 192931
+Vehicle Regn. No : JH00XX0000 
+Job Card No. : JC-HilMot-KP1-2627-001093 
+Job Card Date : 31/07/2026 
+Service Request Type : Paid Service
+Customer P.O. No - Date :  
+Payment Method : CASH
+Warranty Expired :N
+Dealer PAN:AAIFH3340Q
+Dealer GSTIN : 20AAIFH3340Q1ZD
+Next Service Date * : 
+PAN : 
+S 
+No HSN/SAC Part#/Job 
+Code Particulars Type UoM Float Qty Rate
+Total 
+Amt
+(Base 
+Price)
+Extra 
+Chg
+Disc 
+Amt/Ite
+m
+Campai
+gn Disc 
+%
+Disc %
+Insuran
+ce 
+Liability
+%
+Taxabl
+e Amt
+CGST SGST/UTGS
+T
+Total 
+Amt
+(Incl. 
+Taxes)
+Rate
+%
+Amoun
+t
+Rate
+%
+Amoun
+t
+1
+8708.99.0
+0
+SLEEVE001
+5
+PR. PIPE 
+JOINT
+Paid Each N 1 84.75 84.75 0 84.75 9 7.63 9 7.63 100.00
+2 998714 420014
+BRAKE 
+PIPE/HOSE
+REPLACEM
+ENT (1 
+NO.) AIR 
+LEAKAGE 
+ISSUE 
+CHECK 
+WITH AIR 
+PIPE 
+SOCKET 
+CHANGE 
+WITH 
+REPAIR
+PAID N 1 400 400 0.00 400.00 9 36.00 9 36.00 472.00
+3 998714 420002
+ADJUSTIN
+G ALL 
+BRAKE 
+SHOES 
+(INCLUDES
+JACKING 
+UP AND 
+LOWERING
+THE 
+VEHICLE) 
+BRAKE 
+SETTING
+PAID N 1 300 300 0.00 300.00 9 27.00 9 27.00 354.00
+Sub Total: 784.75
+                                                                                    Total Tax Amount : 141.25
+Parts Net Taxable Amount : 84.75                  Final Labour Invoice Amount : 826.00
+----------------------------------------------------------
+Final Parts Invoice Amount : 100.00
+@ 9% CGST on Labour: 63.00
+@ 9% SGST on Labour: 63.00
+@ 9% CGST on Parts: 7.63
+@ 9% SGST on Parts: 7.63
+Gross Amount : 926.00
+Adjustments : 0.00
+Rupees Nine Hundred Twenty Six Only. Grand Total : 926.00
+Loyalty Info : 
+Member # : xxxxx  Tier # : Balance Points : 
+Note:
+           1)  Insurance Liability % will only come for Insurance Job cards.
+Dear Loyalty Member, you have earned points on this transaction of Rs926.00. These points would be credited to your Loyalty Account (xxxxx)
+once the transaction is processed. You can Redeem your points when you get your vehicle serviced next time. Or call 1800 209 8188/1800 209 7979 to
+redeem for exciting gifts. Contact dealer Loyalty Desk or visit www.tatamotorsease.com/www.tatadelight.com for more details.
+   
+Tax Payable under Reverse Charge – No
+Special Observations :
+ Terms  and Conditions : E. & O. E.
+1) Goods once sold will not be taken back or exchanged except as required by law.
+2) Only the courts of JAMSHEDPUR shall have jurisdiction in any proceedings relating to this contract. 
+3) I have inspected the vehicle JH00XX0000 and taken delivery of the vehicle only after being satisfied regarding the maintenance work carried out in the vehicle. I do not
+have any grievances/complaints pertaining to the chassis no MAT000000X0X00000
+4) I hereby consent and authorize HILL VIEW MOTORS / KANDARBERYA and Tata Motors Limited for usage of all the data disclosed above and also to share all my 
+details and documents for promotional, marketing and transactional activities of Tata Motors Ltd. or any of its group companies/subsidiaries/ authorized dealers, in 
+accordance with Tata Motor's Privacy Policy. I shall inform in writing to Tata Motors Limited, if I intend to withdraw my aforesaid consent.
+    
+For HILL VIEW MOTORS 
+__________________ __________________
+Customer's Signature Authorized signatory
+Prepared By : TEST USER                                                                                           Date : 31/07/2026

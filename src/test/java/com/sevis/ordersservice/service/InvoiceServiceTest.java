@@ -157,4 +157,48 @@ class InvoiceServiceTest {
         when(invoiceRepository.findById(8L)).thenReturn(Optional.empty());
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> service.getById(8L, 10L)).getStatusCode().value());
     }
+
+    private static byte[] pdfOfText(String text) throws Exception {
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument();
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage(new org.apache.pdfbox.pdmodel.common.PDRectangle(600, 1200));
+            doc.addPage(page);
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream cs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                cs.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 6);
+                float y = 1180;
+                for (String line : text.split("\n")) {
+                    cs.beginText();
+                    cs.newLineAtOffset(10, y);
+                    cs.showText(line.replaceAll("[^\\x20-\\x7E]", "-"));
+                    cs.endText();
+                    y -= 8;
+                }
+            }
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    @Test
+    void uploadedDmsPdfStoresHsnPartNumberAndJobCodeOnJobCard() throws Exception {
+        String text = new String(getClass().getResourceAsStream("/invoice/tata_dms_text.txt").readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        when(jobCardRepository.save(any(JobCard.class))).thenAnswer(i -> i.getArgument(0));
+        when(customerRepository.save(any(Customer.class))).thenAnswer(i -> i.getArgument(0));
+        when(vehicleRepository.save(any(Vehicle.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.uploadPdf(pdfOfText(text), 10L);
+
+        ArgumentCaptor<JobCard> jc = ArgumentCaptor.forClass(JobCard.class);
+        verify(jobCardRepository).save(jc.capture());
+        assertEquals(1, jc.getValue().getParts().size());
+        JobCardPart part = jc.getValue().getParts().get(0);
+        assertEquals("8708.99.00", part.getHsnCode());
+        assertEquals("SLEEVE0015", part.getPartNumber());
+        assertEquals("PR. PIPE JOINT", part.getDescription());
+        assertEquals(2, jc.getValue().getLabourItems().size());
+        assertEquals("420014", jc.getValue().getLabourItems().get(0).getJobCode());
+        assertEquals("998714", jc.getValue().getLabourItems().get(0).getHsnCode());
+        assertEquals("420002", jc.getValue().getLabourItems().get(1).getJobCode());
+        assertFalse(jc.getValue().getLabourItems().get(1).getDescription().contains("420002"));
+    }
 }

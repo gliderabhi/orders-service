@@ -110,7 +110,7 @@ class InvoiceTaxCalculationTest {
         assertEquals("20", inv.getDealerStateCode());
         assertEquals("JAMSHEDPUR", inv.getCourtCity());
         assertEquals("SIGNER", inv.getPreparedBy());
-        assertEquals("NH 33\nJamshedpur, Jharkhand - 831001", inv.getDealerAddress());
+        assertEquals("NH 33, Jamshedpur, JH, India, 831001", inv.getDealerAddress());
         assertEquals("SHYAM", inv.getCustomerFatherName());
         assertEquals("PO-7", inv.getCustomerPoNumber());
         assertEquals("check noise", inv.getSpecialObservations());
@@ -171,5 +171,109 @@ class InvoiceTaxCalculationTest {
         assertEquals(13.5, inv.getSgstAmount());
         assertEquals(177.0, inv.getGrandTotal());
         assertEquals(27.0, inv.getTotalTaxAmount());
+    }
+
+    private JobCardLabour labour(String code, double rate) {
+        JobCardLabour l = new JobCardLabour();
+        l.setJobCard(card);
+        l.setJobCode(code);
+        l.setDescription("Labour " + code);
+        l.setQuantity(1);
+        l.setRate(rate);
+        l.setAmount(rate);
+        card.getLabourItems().add(l);
+        return l;
+    }
+
+    @Test
+    void lineTotalIsRoundedOnceNotSummedFromRoundedTaxes() {
+        part(1, 84.75, null, null, null);
+        labour("420014", 400);
+        labour("420002", 300);
+        Invoice inv = new Invoice();
+        service.populateFromJobCard(inv, card, profile);
+        assertEquals(7.63, inv.getLineItems().get(0).getCgstAmount());
+        assertEquals(7.63, inv.getLineItems().get(0).getSgstAmount());
+        assertEquals(100.00, inv.getLineItems().get(0).getTotalAmount());
+        assertEquals(472.00, inv.getLineItems().get(1).getTotalAmount());
+        assertEquals(354.00, inv.getLineItems().get(2).getTotalAmount());
+        assertEquals(141.25, inv.getTotalTaxAmount());
+        assertEquals(70.63, inv.getCgstAmount());
+        assertEquals(926.00, inv.getGrandTotal());
+    }
+
+    @Test
+    void interStateLineTotalUsesSingleRounding() {
+        card.getCustomer().setStateCode("27");
+        card.getCustomer().setState("Maharashtra");
+        part(1, 84.75, null, null, null);
+        Invoice inv = new Invoice();
+        service.populateFromJobCard(inv, card, profile);
+        assertEquals(100.00, inv.getLineItems().get(0).getTotalAmount());
+        assertEquals(15.25, inv.getTotalTaxAmount());
+        assertEquals(100.00, inv.getGrandTotal());
+    }
+
+    @Test
+    void regenerationNeverWipesUploadedValuesWithNullSources() {
+        card.getCustomer().setCustomerGstin(null);
+        card.getCustomer().setFatherName(null);
+        card.getVehicle().setInsuranceCompany(null);
+        card.getVehicle().setInsuranceExpiryDate(null);
+        card.setServiceType(null);
+        part(1, 100, null, null, null);
+        Invoice inv = new Invoice();
+        inv.setInsuranceCompany("NATIONAL INSURANCE CO LTD");
+        inv.setInsuranceType("Comprehensive");
+        inv.setInsuranceExpiryDate("31/03/2027");
+        inv.setAccountCode("1-TEST001");
+        inv.setCustomerGstin("20AAHCV4167F1ZI");
+        inv.setCustomerPan("AAHCV4167F");
+        inv.setWarrantyExpired("N");
+        inv.setNextServiceDate("30/03/2027");
+        inv.setServiceType("Paid Service");
+        inv.setPlaceOfSupply("20-Jharkhand");
+        inv.setPreparedBy("SONI KUMARI");
+        inv.setOriginalJobCardNumber("JC-HilMot-KP1-2627-001093");
+        service.populateFromJobCard(inv, card, null);
+        assertEquals("NATIONAL INSURANCE CO LTD", inv.getInsuranceCompany());
+        assertEquals("Comprehensive", inv.getInsuranceType());
+        assertEquals("31/03/2027", inv.getInsuranceExpiryDate());
+        assertEquals("1-TEST001", inv.getAccountCode());
+        assertEquals("20AAHCV4167F1ZI", inv.getCustomerGstin());
+        assertEquals("AAHCV4167F", inv.getCustomerPan());
+        assertEquals("N", inv.getWarrantyExpired());
+        assertEquals("30/03/2027", inv.getNextServiceDate());
+        assertEquals("Paid Service", inv.getServiceType());
+        assertEquals("20-Jharkhand", inv.getPlaceOfSupply());
+        assertEquals("SONI KUMARI", inv.getPreparedBy());
+        assertEquals("JC-HilMot-KP1-2627-001093", inv.getOriginalJobCardNumber());
+    }
+
+    @Test
+    void originalJobCardNumberPrefersExternalThenExistingThenInternal() {
+        card.setJobCardNumber("JC-INT-1");
+        Invoice fresh = new Invoice();
+        service.populateFromJobCard(fresh, card, null);
+        assertEquals("JC-INT-1", fresh.getOriginalJobCardNumber());
+
+        Invoice existing = new Invoice();
+        existing.setOriginalJobCardNumber("DMS-9");
+        service.populateFromJobCard(existing, card, null);
+        assertEquals("DMS-9", existing.getOriginalJobCardNumber());
+
+        card.setExternalJobCardNumber("EXT-5");
+        service.populateFromJobCard(existing, card, null);
+        assertEquals("EXT-5", existing.getOriginalJobCardNumber());
+    }
+
+    @Test
+    void dealerAddressIsSingleLineCommaJoined() {
+        profile.setAddressLine1("KANDARBERYA");
+        profile.setCity("CHANDIL");
+        profile.setDistrict("SARAIKELA-KHARSAWAN");
+        profile.setState("Jharkhand");
+        profile.setPincode("832404");
+        assertEquals("KANDARBERYA, CHANDIL, SARAIKELA-KHARSAWAN, JH, India, 832404", InvoiceService.dealerAddress(profile));
     }
 }

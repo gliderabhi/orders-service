@@ -52,7 +52,7 @@ public class InvoicePdfParser {
 
     // ── Field extraction ──────────────────────────────────────────────────────
 
-    private static ParsedInvoice parseText(String text) {
+    static ParsedInvoice parseText(String text) {
         return new ParsedInvoice(
                 extract(text, "Invoice\\s+No[:\\s]+([A-Z0-9]+)"),
                 parseDate(extract(text, "Invoice\\s+Date[:\\s]+(\\d{2}/\\d{2}/\\d{4})")),
@@ -93,28 +93,95 @@ public class InvoicePdfParser {
             Pattern.MULTILINE | Pattern.CASE_INSENSITIVE
     );
 
+    private static final Pattern NUMBERS_LINE = Pattern.compile(
+            "^([A-Za-z]+)\\s+(?:([A-Za-z]+)\\s+)?([YN])\\s+([\\d.]+)\\s+([\\d.,]+)\\s+([\\d.,]+)\\s+([\\d.,]+)\\s+([\\d.,]+)\\s+" +
+            "([\\d.]+)\\s+([\\d.,]+)\\s+([\\d.]+)\\s+([\\d.,]+)\\s+([\\d.,]+)\\s*$");
+    private static final Pattern HSN_FULL = Pattern.compile("^(\\d{4}\\.\\d{2}\\.\\d{2}|\\d{4}\\.\\d{2}|\\d{4,8})$");
+    private static final Pattern FRAGMENT = Pattern.compile("^\\S{1,3}$");
+
     private static List<LineItem> parseLineItems(String text) {
+        text = text.replace("\r\n", "\n");
+        List<LineItem> items = parseTableRows(text);
+        return items.isEmpty() ? parseFlatRows(text) : items;
+    }
+
+    private static List<LineItem> parseTableRows(String text) {
+        List<LineItem> items = new ArrayList<>();
+        int hdrEnd = text.indexOf("Rate\n%\nAmoun\nt\nRate\n%\nAmoun\nt");
+        if (hdrEnd < 0) return items;
+        hdrEnd += "Rate\n%\nAmoun\nt\nRate\n%\nAmoun\nt".length();
+        int end = text.indexOf("Sub Total", hdrEnd);
+        String[] lines = text.substring(hdrEnd, end < 0 ? text.length() : end).split("\\r?\\n");
+        int expected = 1;
+        List<String> pending = null;
+        for (String raw : lines) {
+            if (pending == null) {
+                if (raw.matches("^" + expected + "(\\s.*)?$")) {
+                    pending = new ArrayList<>();
+                    String rest = raw.substring(String.valueOf(expected).length()).trim();
+                    for (String tok : rest.split("\\s+")) if (!tok.isEmpty()) pending.add(tok);
+                    expected++;
+                }
+                continue;
+            }
+            Matcher m = NUMBERS_LINE.matcher(raw.trim());
+            if (m.matches()) {
+                items.add(buildRow(expected - 1, pending, m));
+                pending = null;
+            } else {
+                pending.add(raw);
+            }
+        }
+        return items;
+    }
+
+    private static LineItem buildRow(int lineNo, List<String> head, Matcher m) {
+        int i = 0;
+        String hsn = null;
+        if (i < head.size() && HSN_FULL.matcher(head.get(i).trim()).matches()) {
+            hsn = head.get(i++).trim();
+        } else if (i + 1 < head.size() && HSN_FULL.matcher((head.get(i) + head.get(i + 1)).trim()).matches()) {
+            hsn = (head.get(i) + head.get(i + 1)).trim();
+            i += 2;
+        }
+        String part = null;
+        if (i < head.size() && !head.get(i).trim().isEmpty() && head.get(i).trim().indexOf(' ') < 0) {
+            part = head.get(i++).trim();
+            if (part.length() >= 8 && i < head.size() && FRAGMENT.matcher(head.get(i)).matches()) {
+                part += head.get(i++);
+            }
+        }
+        StringBuilder desc = new StringBuilder();
+        String prev = null;
+        for (; i < head.size(); i++) {
+            String line = head.get(i);
+            if (prev != null && !prev.endsWith(" ") && prev.length() >= 9) desc.append(' ');
+            desc.append(line);
+            prev = line;
+        }
+        String uom = m.group(2);
+        boolean labour = uom == null && (hsn == null || hsn.startsWith("99"));
+        if (hsn != null && hsn.startsWith("99")) labour = true;
+        return new LineItem(lineNo, hsn, part, desc.toString().replaceAll("\\s+", " ").trim(),
+                labour ? "LABOUR" : "PARTS",
+                parseDoubleSafe(m.group(4)), parseDoubleSafe(m.group(5)), parseDoubleSafe(m.group(6)),
+                parseDoubleSafe(m.group(7)), parseDoubleSafe(m.group(8)),
+                parseDoubleSafe(m.group(9)), parseDoubleSafe(m.group(10)),
+                parseDoubleSafe(m.group(11)), parseDoubleSafe(m.group(12)),
+                parseDoubleSafe(m.group(13)));
+    }
+
+    private static List<LineItem> parseFlatRows(String text) {
         List<LineItem> items = new ArrayList<>();
         Matcher m = LINE_ITEM_PATTERN.matcher(text);
         while (m.find()) {
             try {
                 items.add(new LineItem(
-                        Integer.parseInt(m.group(1)),
-                        m.group(2),
-                        m.group(3),
-                        m.group(4).trim(),
-                        m.group(5).toUpperCase(),
-                        parseDoubleSafe(m.group(6)),
-                        parseDoubleSafe(m.group(7)),
-                        parseDoubleSafe(m.group(8)),
-                        parseDoubleSafe(m.group(9)),
-                        parseDoubleSafe(m.group(10)),
-                        parseDoubleSafe(m.group(11)),
-                        parseDoubleSafe(m.group(12)),
-                        parseDoubleSafe(m.group(13)),
-                        parseDoubleSafe(m.group(14)),
-                        parseDoubleSafe(m.group(15))
-                ));
+                        Integer.parseInt(m.group(1)), m.group(2), m.group(3), m.group(4).trim(), m.group(5).toUpperCase(),
+                        parseDoubleSafe(m.group(6)), parseDoubleSafe(m.group(7)), parseDoubleSafe(m.group(8)),
+                        parseDoubleSafe(m.group(9)), parseDoubleSafe(m.group(10)), parseDoubleSafe(m.group(11)),
+                        parseDoubleSafe(m.group(12)), parseDoubleSafe(m.group(13)), parseDoubleSafe(m.group(14)),
+                        parseDoubleSafe(m.group(15))));
             } catch (Exception ignored) {}
         }
         return items;

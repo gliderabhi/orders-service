@@ -107,9 +107,9 @@ public class InvoiceController {
     }
 
     @GetMapping("/test-multi/pdf")
-    public ResponseEntity<byte[]> testMultiPdf() throws java.io.IOException {
+    public ResponseEntity<byte[]> testMultiPdf(@RequestParam(defaultValue = "individual") String type) throws java.io.IOException {
         if (!Caller.current().isAdmin()) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
-        com.sevis.ordersservice.model.Invoice inv = com.sevis.ordersservice.service.InvoicePdfGenerator.createSampleMultiInvoice();
+        com.sevis.ordersservice.model.Invoice inv = com.sevis.ordersservice.service.InvoicePdfGenerator.createSampleMultiInvoice("company".equalsIgnoreCase(type));
         byte[] pdf = com.sevis.ordersservice.service.InvoicePdfGenerator.generate(inv);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_PDF);

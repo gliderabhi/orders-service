@@ -2,9 +2,12 @@ package com.sevis.ordersservice.service;
 
 import com.sevis.ordersservice.model.*;
 import com.sevis.ordersservice.util.GstinValidator;
+import com.sevis.ordersservice.util.Money;
+import com.sevis.ordersservice.util.ServiceTypeLabels;
 import org.apache.pdfbox.pdmodel.*;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.*;
+import org.apache.pdfbox.util.Matrix;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
@@ -64,21 +67,34 @@ public class InvoicePdfGenerator {
     private static final float CONT_FLOW_TOP  = 704.37f;
     private static final float BOTTOM_LIMIT   = 78.97f;
 
+    private static final float TOTALS_LABEL_RIGHT = 506.30f;
+    private static final float TOTALS_VALUE_RIGHT = 615.16f;
+    private static final float FOOTER_RULE_Y = 659.97f;
+    private static final float FOOTER_HEIGHT = 307f;
+
     private static final Color BLACK = Color.BLACK;
 
+    record Layout(float tableBottomY, int tableBottomPage, float totalsTopY, int totalsPage) {}
+
+    record Rendered(byte[] pdf, Layout layout) {}
+
     public static byte[] generate(Invoice inv) throws IOException {
+        return render(inv).pdf();
+    }
+
+    static Rendered render(Invoice inv) throws IOException {
         try (PDDocument doc = new PDDocument()) {
             PDType1Font bold = new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD);
             PDType1Font reg  = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
 
             Financials fin = calculateFinancials(inv);
 
-            renderInvoiceFlow(doc, bold, reg, inv, fin);
+            Layout layout = renderInvoiceFlow(doc, bold, reg, inv, fin);
             addGatePassPage(doc, bold, reg, inv, fin);
 
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             doc.save(out);
-            return out.toByteArray();
+            return new Rendered(out.toByteArray(), layout);
         }
     }
 
@@ -115,18 +131,20 @@ public class InvoicePdfGenerator {
         }
     }
 
-    private static void renderInvoiceFlow(PDDocument doc, PDType1Font bold, PDType1Font reg,
+    private static Layout renderInvoiceFlow(PDDocument doc, PDType1Font bold, PDType1Font reg,
                                           Invoice inv, Financials fin) throws IOException {
         try (DocFlow flow = new DocFlow(doc)) {
             // Start Page 1
             flow.newPage(H);
-            drawPage1Header(flow.cs, inv, bold, reg);
+            float tableTopY = drawPage1Header(flow.cs, inv, bold, reg);
+            float shift = HDR_TOP - tableTopY;
 
-            // Table Header on Page 1
+            flow.cs.saveGraphicsState();
+            flow.cs.transform(Matrix.getTranslateInstance(0, -shift));
             drawTableHeaders(flow.cs, bold, fin.interState);
-            float tableTopY = HDR_TOP;
+            flow.cs.restoreGraphicsState();
             boolean isFirstTablePage = true;
-            flow.y = HDR_BOT;
+            flow.y = HDR_BOT - shift;
 
             // Sort items so Parts come first, matching reference
             List<InvoiceLineItem> items = new ArrayList<>();
@@ -220,23 +238,32 @@ public class InvoicePdfGenerator {
             // Close vertical lines of the last table page
             drawTableVlines(flow.cs, tableTopY, flow.y, isFirstTablePage);
 
-            flow.y = 176.10f;
-            text(flow.cs, reg, 9f, "Sub Total:", 466.58f, flow.y, BLACK);
-            textRight(flow.cs, reg, 9f, fmt(fin.subTotal), 615.16f, flow.y, BLACK);
+            float tableBottomY = flow.y;
+            int tableBottomPage = flow.pageIndex;
+
+            flow.y = tableBottomY - 18f;
+            if (flow.y - 3 * 10.41f < BOTTOM_LIMIT) flow.newPage(CONT_FLOW_TOP);
+            float totalsTopY = flow.y;
+            int totalsPage = flow.pageIndex;
+
+            textRight(flow.cs, reg, 9f, "Sub Total:", TOTALS_LABEL_RIGHT, flow.y, BLACK);
+            textRight(flow.cs, reg, 9f, fmt(fin.subTotal), TOTALS_VALUE_RIGHT, flow.y, BLACK);
             flow.y -= 10.41f;
 
-            text(flow.cs, reg, 9f, "                                                                                    Total Tax Amount :", 221.40f, flow.y, BLACK);
-            textRight(flow.cs, reg, 9f, fmt(fin.totalTax), 615.16f, flow.y, BLACK);
+            textRight(flow.cs, reg, 9f, "Total Tax Amount :", TOTALS_LABEL_RIGHT, flow.y, BLACK);
+            textRight(flow.cs, reg, 9f, fmt(fin.totalTax), TOTALS_VALUE_RIGHT, flow.y, BLACK);
             flow.y -= 10.41f;
 
-            text(flow.cs, reg, 9f, "Parts Net Taxable Amount : " + fmt(fin.partsNetTaxable) + "                  Final Labour Invoice Amount :", 14.40f, flow.y, BLACK);
-            textRight(flow.cs, bold, 9f, fmt(fin.finalLabour), 615.16f, flow.y, BLACK);
+            text(flow.cs, reg, 9f, "Parts Net Taxable Amount :", 14.40f, flow.y, BLACK);
+            text(flow.cs, reg, 9f, fmt(fin.partsNetTaxable), 161.90f, flow.y, BLACK);
+            textRight(flow.cs, bold, 9f, "Final Labour Invoice Amount :", TOTALS_LABEL_RIGHT, flow.y, BLACK);
+            textRight(flow.cs, bold, 9f, fmt(fin.finalLabour), TOTALS_VALUE_RIGHT, flow.y, BLACK);
             flow.y -= 10.70f;
 
             text(flow.cs, reg, 9f, "----------------------------------------------------------", 441.77f, flow.y, BLACK);
             flow.y -= 10.40f;
 
-            // Final Parts Invoice Amount
+            if (flow.y - 19.41f < BOTTOM_LIMIT) flow.newPage(CONT_FLOW_TOP);
             text(flow.cs, reg, 9f, "Final Parts Invoice Amount :", 14.40f, flow.y, BLACK);
             text(flow.cs, reg, 9f, fmt(fin.finalParts), 180.90f, flow.y, BLACK);
             flow.y -= 19.41f;
@@ -286,8 +313,7 @@ public class InvoicePdfGenerator {
                 }
             }
 
-            // Gross Amount, Adjustments, Grand Total
-            if (flow.y - 35.0f < 85.0f) {
+            if (flow.y - (3 * 10.41f + 2.6f + FOOTER_HEIGHT) < BOTTOM_LIMIT) {
                 flow.newPage(CONT_FLOW_TOP);
             }
             text(flow.cs, reg, 9f, "Gross Amount :", 454.08f, flow.y, BLACK);
@@ -300,73 +326,52 @@ public class InvoicePdfGenerator {
 
             text(flow.cs, bold, 9f, toWords(fin.grandTotal) + " Grand Total : " + fmt(fin.grandTotal), 14.40f, flow.y, BLACK);
 
-            // Double rule under Grand Total
-            hline(flow.cs, 659.97f, 9.00f, 612.00f, 0.5f, BLACK);
-            hline(flow.cs, 659.72f, 9.00f, 612.00f, 0.5f, BLACK);
-            flow.y = 646.60f;
+            float ruleY = flow.y - 2.6f;
+            hline(flow.cs, ruleY, 9.00f, 612.00f, 0.5f, BLACK);
+            hline(flow.cs, ruleY - 0.25f, 9.00f, 612.00f, 0.5f, BLACK);
 
-            // Loyalty Box & Note & Promo
+            flow.cs.saveGraphicsState();
+            flow.cs.transform(Matrix.getTranslateInstance(0, ruleY - FOOTER_RULE_Y));
             drawLoyaltyAndPromo(flow, inv, fin, bold, reg);
-
-            // Terms & Conditions and Signatures
             drawTermsAndSignatures(flow, inv, bold, reg);
+            flow.cs.restoreGraphicsState();
+
+            return new Layout(tableBottomY, tableBottomPage, totalsTopY, totalsPage);
         }
     }
 
     // ── PAGE 1 HEADER ─────────────────────────────────────────────────────────
 
-    private static void drawPage1Header(PDPageContentStream cs, Invoice inv,
+    private static float drawPage1Header(PDPageContentStream cs, Invoice inv,
                                         PDType1Font bold, PDType1Font reg) throws IOException {
         Customer cust = inv.getCustomer();
         JobCard jc    = inv.getJobCard();
         Vehicle v     = jc != null ? jc.getVehicle() : null;
 
-        text(cs, bold, 14f, "TAX INVOICE", 270.56f, 685.33f, BLACK);
+        textCenter(cs, bold, 14f, "TAX INVOICE", W / 2f, 692.30f, BLACK);
+        textCenter(cs, reg, 9f, "Issued under GST Invoice Rules", W / 2f, 680.80f, BLACK);
+        text(cs, reg, 9f, "Original    :For Recipient", 420.53f, 680.80f, BLACK);
+        text(cs, reg, 9f, "Duplicate :For Supplier", 420.79f, 670.49f, BLACK);
 
-        text(cs, reg, 9f, "Issued under GST Invoice Rules", 250.68f, 672.84f, BLACK);
-        text(cs, reg, 9f, "Original    :For Recipient", 420.53f, 672.74f, BLACK);
-        text(cs, reg, 9f, "Duplicate :For Supplier", 420.79f, 662.43f, BLACK);
-
-        float dy = 685.33f;
-        text(cs, bold, 9f, s(inv.getDealerName()), 14.40f, dy, BLACK);
+        float dy = 670.40f;
+        if (notBlank(inv.getDealerName())) {
+            textCenter(cs, reg, 9f, inv.getDealerName().trim(), W / 2f, dy, BLACK);
+            dy -= 10.40f;
+        }
         if (notBlank(inv.getDealerAddress())) {
-            int n = 0;
-            for (String l : inv.getDealerAddress().split("\n")) {
-                if (n++ >= 3) break;
-                dy -= 10.40f;
-                text(cs, reg, 8f, l.trim(), 14.40f, dy, BLACK);
-            }
+            String addr = inv.getDealerAddress().trim().replaceAll("\\s*\\n\\s*", ", ");
+            float size = 9f;
+            float maxW = 372f;
+            float width = reg.getStringWidth(safe(addr)) / 1000f * size;
+            if (width > maxW) size = Math.max(6f, size * maxW / width);
+            textCenter(cs, reg, size, addr, W / 2f, dy, BLACK);
         }
 
         drawEinvoiceAndBadge(cs, inv, bold, reg);
 
-        float ly = 642.78f;
-        String cName = pick(inv.getCustomerName(), cust != null ? cust.getName() : null);
-        text(cs, reg, 9f, cName.toUpperCase(), 14.40f, ly, BLACK); ly -= 10.41f;
-        String father = pick(inv.getCustomerFatherName(), cust != null ? cust.getFatherName() : null);
-        if (notBlank(father)) { text(cs, reg, 9f, "S/O " + father, 14.80f, ly, BLACK); ly -= 10.41f; }
-
-        String address = pick(inv.getCustomerAddress(), cust != null ? cust.getAddress() : null);
-        ly = drawAddress(cs, address, ly);
-        String pincode = pick(inv.getCustomerPincode(), cust != null ? cust.getPincode() : null);
-        String state = pick(inv.getCustomerState(), cust != null ? cust.getState() : null);
-        String stateCode = pick(inv.getCustomerStateCode(), cust != null ? cust.getStateCode() : null);
-        String stateStr = notBlank(state) ? state + (notBlank(stateCode) ? "(" + stateCode + ")" : "") : (notBlank(stateCode) ? "(" + stateCode + ")" : "");
-        String pinState = (pincode + (notBlank(pincode) && notBlank(stateStr) ? ", " : "") + stateStr).trim();
-        if (notBlank(pinState)) { text(cs, reg, 9f, pinState, 14.80f, ly, BLACK); ly -= 10.41f; }
-
-        String billing = pick(inv.getCustomerBillingAddress(), cust != null ? cust.getBillingAddress() : null);
-        String type = pick(inv.getCustomerType(), cust != null ? cust.getCustomerType() : null);
-        if (notBlank(billing) && (!billing.trim().equals(address == null ? "" : address.trim()) || "COMPANY".equalsIgnoreCase(type))) {
-            text(cs, bold, 9f, "Account Address:", 14.80f, ly, BLACK); ly -= 10.41f;
-            ly = drawAddress(cs, billing, ly);
-        }
-
-        text(cs, reg, 9f, "Phone No (Res,Off,Mob): , , " + pick(inv.getCustomerPhone(), cust != null ? cust.getPhone() : null), 15.09f, ly, BLACK); ly -= 10.41f;
-        text(cs, reg, 9f, "Customer GSTIN : " + pick(inv.getCustomerGstin(), cust != null ? cust.getCustomerGstin() : null), 14.85f, ly, BLACK); ly -= 10.41f;
-        text(cs, reg, 9f, "A/C Code : " + pick(inv.getAccountCode(), cust != null ? cust.getAccountCode() : null), 14.40f, ly, BLACK); ly -= 10.41f;
-        text(cs, reg, 9f, "Place of Supply: " + s(inv.getPlaceOfSupply()), 15.09f, ly, BLACK); ly -= 10.41f;
-        text(cs, reg, 9f, "PAN : " + pick(inv.getCustomerPan(), cust != null ? cust.getPan() : null), 15.09f, ly, BLACK);
+        List<LeftLine> left = customerBlock(inv, reg);
+        float leftLast = 642.78f - 10.41f * (left.size() - 1);
+        boolean companyBlock = isCompanyBlock(inv);
 
         float ry = 642.78f;
         text(cs, reg, 9f, "Invoice No : " + coalesce(inv.getInvoiceNumber(), "-"), 312.24f, ry, BLACK); ry -= 10.40f;
@@ -385,7 +390,7 @@ public class InvoicePdfGenerator {
         String jcDate = inv.getJobCardDate() != null ? inv.getJobCardDate().format(DATE_FMT)
                       : (jc != null && jc.getDateIn() != null ? jc.getDateIn().format(DATE_FMT) : "-");
         text(cs, reg, 9f, "Job Card Date : " + jcDate, 311.64f, ry, BLACK); ry -= 10.41f;
-        String svc = notBlank(inv.getServiceType()) ? inv.getServiceType().replace("_", " ") : "";
+        String svc = ServiceTypeLabels.label(inv.getServiceType());
         if ("E BREAKDOWN".equalsIgnoreCase(svc)) svc = "E Breakdown";
         text(cs, reg, 9f, "Service Request Type : " + svc, 311.80f, ry, BLACK); ry -= 10.50f;
         String po = s(inv.getCustomerPoNumber()) + (inv.getCustomerPoDate() != null ? " - " + inv.getCustomerPoDate().format(DATE_FMT) : "");
@@ -395,23 +400,136 @@ public class InvoicePdfGenerator {
         text(cs, reg, 9f, "Dealer PAN:" + s(inv.getDealerPan()), 312.09f, ry, BLACK); ry -= 10.41f;
         text(cs, reg, 9f, "Dealer GSTIN : " + s(inv.getDealerGstin()), 312.09f, ry, BLACK); ry -= 10.40f;
         text(cs, reg, 9f, "Next Service Date * : " + s(inv.getNextServiceDate()), 312.08f, ry, BLACK);
-    }
 
-    private static float drawAddress(PDPageContentStream cs, String address, float ly) throws IOException {
-        if (!notBlank(address)) return ly;
-        String[] lines = address.split("\n");
-        if (lines.length == 1) lines = wordWrap(address, 35);
-        int n = 0;
-        for (String l : lines) {
-            if (n++ >= 4) break;
-            text(cs, reg(), 9f, l.trim(), 14.80f, ly, BLACK);
+        float ly = 642.78f;
+        for (LeftLine l : left) {
+            if (!l.text().isEmpty()) text(cs, reg, 9f, l.text(), l.x(), ly, BLACK);
             ly -= 10.41f;
         }
-        return ly;
+        float rightGap = ry - HDR_TOP;
+        float tableTop = Math.min(HDR_TOP, ry - rightGap);
+        float leftGap = companyBlock ? rightGap : 14.4f;
+        tableTop = Math.min(tableTop, leftLast - leftGap);
+        if (!companyBlock) {
+            text(cs, reg, 9f, "PAN : " + pick(inv.getCustomerPan(), cust != null ? cust.getPan() : null), 15.09f, tableTop + 4f, BLACK);
+        }
+        return tableTop;
     }
 
-    private static PDType1Font reg() {
-        return new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+    private record LeftLine(String text, float x) {}
+
+    private static boolean isCompanyBlock(Invoice inv) {
+        Customer cust = inv.getCustomer();
+        return "COMPANY".equalsIgnoreCase(pick(inv.getCustomerType(), cust != null ? cust.getCustomerType() : null))
+                || notBlank(pick(inv.getCustomerBillingAddress(), cust != null ? cust.getBillingAddress() : null))
+                || notBlank(pick(inv.getCustomerGstin(), cust != null ? cust.getCustomerGstin() : null));
+    }
+
+    private static List<LeftLine> customerBlock(Invoice inv, PDType1Font reg) throws IOException {
+        Customer cust = inv.getCustomer();
+        List<LeftLine> out = new ArrayList<>();
+        boolean company = isCompanyBlock(inv);
+        String name = pick(inv.getCustomerName(), cust != null ? cust.getName() : null);
+        String father = pick(inv.getCustomerFatherName(), cust != null ? cust.getFatherName() : null);
+        String address = pick(inv.getCustomerAddress(), cust != null ? cust.getAddress() : null);
+        String billing = pick(inv.getCustomerBillingAddress(), cust != null ? cust.getBillingAddress() : null);
+        String pincode = pick(inv.getCustomerPincode(), cust != null ? cust.getPincode() : null).trim();
+        String gstin = pick(inv.getCustomerGstin(), cust != null ? cust.getCustomerGstin() : null);
+        String phone = pick(inv.getCustomerPhone(), cust != null ? cust.getPhone() : null);
+        String acCode = pick(inv.getAccountCode(), cust != null ? cust.getAccountCode() : null);
+        String ka = pick(inv.getKeyAccountNumber(), cust != null ? cust.getKeyAccountNumber() : null).trim();
+        String pos = s(inv.getPlaceOfSupply());
+        String stateCode = pick(inv.getCustomerStateCode(), cust != null ? cust.getStateCode() : null).trim();
+        if (stateCode.isEmpty()) stateCode = s(GstinValidator.stateCodeOf(gstin));
+        if (stateCode.isEmpty()) stateCode = s(GstinValidator.stateCodeOf(pos));
+        String state = pick(inv.getCustomerState(), cust != null ? cust.getState() : null).trim();
+        if (state.isEmpty() && pos.contains("-")) state = pos.substring(pos.indexOf('-') + 1).trim();
+        String stateStr = state.isEmpty() ? "" : state + (stateCode.isEmpty() ? "" : "(" + stateCode + ")");
+        if (stateStr.isEmpty() && !stateCode.isEmpty()) stateStr = "(" + stateCode + ")";
+
+        List<String> addrLines = addressLines(withKeyAccount(address, ka, pincode), reg);
+        out.add(new LeftLine(name.toUpperCase(), 14.40f));
+        if (notBlank(father)) out.add(new LeftLine("S/O " + father, 14.80f));
+        for (String l : addrLines) out.add(new LeftLine(l, 14.80f));
+        if (!company) addPinState(out, address, pincode, stateStr);
+        String phoneLine = "Phone No (Res,Off,Mob): , , " + phone;
+        if (company) {
+            out.add(new LeftLine(phoneLine, 15.09f));
+            out.add(new LeftLine("A/C Code: " + acCode, 14.40f));
+            out.add(new LeftLine("", 14.40f));
+            out.add(new LeftLine("Account Address", 14.40f));
+            if (notBlank(billing)) {
+                for (String l : addressLines(withKeyAccount(billing, ka, pincode), reg)) out.add(new LeftLine(l, 14.80f));
+            } else {
+                for (String l : addrLines) out.add(new LeftLine(l, 14.80f));
+                addPinState(out, address, pincode, stateStr);
+            }
+            out.add(new LeftLine(phoneLine, 15.09f));
+            out.add(new LeftLine("Customer GSTIN : " + gstin, 14.85f));
+            out.add(new LeftLine("A/C Code: " + acCode, 14.40f));
+            out.add(new LeftLine("Place of Supply: " + pos, 15.09f));
+        } else {
+            out.add(new LeftLine(phoneLine, 15.09f));
+            out.add(new LeftLine("Customer GSTIN : " + gstin, 14.85f));
+            out.add(new LeftLine("A/C Code : " + acCode, 14.40f));
+            out.add(new LeftLine("Place of Supply: " + pos, 15.09f));
+        }
+        return out;
+    }
+
+    private static void addPinState(List<LeftLine> out, String address, String pincode, String stateStr) {
+        String a = s(address);
+        if (notBlank(pincode) && !a.contains(pincode)) {
+            out.add(new LeftLine(locality(a) + (locality(a).isEmpty() ? "" : ", ") + pincode, 14.80f));
+        }
+        if (notBlank(stateStr) && !a.contains(stateStr)) out.add(new LeftLine(stateStr, 14.80f));
+    }
+
+    private static String locality(String address) {
+        String[] groups = address.replace("\n", ",").split(",");
+        String first = groups.length > 0 ? groups[0].trim() : "";
+        if (first.regionMatches(true, 0, "AT-", 0, 3)) return first.substring(3).trim();
+        for (int i = groups.length - 1; i >= 0; i--) if (!groups[i].trim().isEmpty()) return groups[i].trim();
+        return "";
+    }
+
+    private static String withKeyAccount(String address, String ka, String pincode) {
+        if (!notBlank(address) || !notBlank(ka) || address.contains(ka)) return s(address);
+        String[] parts = address.trim().split("\\s*\\n\\s*");
+        int at = parts.length - 1;
+        if (notBlank(pincode)) for (int i = 0; i < parts.length; i++) if (parts[i].contains(pincode)) { at = i; break; }
+        String p = parts[at].trim();
+        if (p.endsWith(",")) p = p.substring(0, p.length() - 1);
+        parts[at] = p + "KEY ACCOUNT" + ka + ",";
+        return String.join("\n", parts);
+    }
+
+    private static List<String> addressLines(String address, PDType1Font reg) throws IOException {
+        List<String> out = new ArrayList<>();
+        if (!notBlank(address)) return out;
+        final float maxW = 285f;
+        for (String seg : address.trim().split("\\s*\\n\\s*")) {
+            if (seg.isBlank()) continue;
+            StringBuilder cur = new StringBuilder();
+            for (String group : seg.trim().split("(?<=,)\\s*")) {
+                if (group.isBlank()) continue;
+                String cand = cur.isEmpty() ? group : cur + " " + group;
+                if (width(reg, cand) <= maxW) { cur = new StringBuilder(cand); continue; }
+                if (!cur.isEmpty()) { out.add(cur.toString()); cur = new StringBuilder(); }
+                if (width(reg, group) <= maxW) { cur = new StringBuilder(group); continue; }
+                for (String w : group.split(" ")) {
+                    String c2 = cur.isEmpty() ? w : cur + " " + w;
+                    if (width(reg, c2) > maxW && !cur.isEmpty()) { out.add(cur.toString()); cur = new StringBuilder(w); }
+                    else cur = new StringBuilder(c2);
+                }
+            }
+            if (!cur.isEmpty()) out.add(cur.toString());
+        }
+        return out;
+    }
+
+    private static float width(PDType1Font f, String t) throws IOException {
+        return f.getStringWidth(safe(t)) / 1000f * 9f;
     }
 
     private static void drawEinvoiceAndBadge(PDPageContentStream cs, Invoice inv, PDType1Font bold, PDType1Font reg) throws IOException {
@@ -717,7 +835,7 @@ public class InvoicePdfGenerator {
 
         // Col 20: Total Amt
         float x20 = x19 + COL[19];
-        String totStr = fmt(z(li.getTotalAmount()));
+        String totStr = fmt(lineTotal(li));
         float totX = 595.66f;
         if (totStr.length() <= 6) totX = 601.91f;
         else if (totStr.length() >= 9) totX = 591.49f;
@@ -734,7 +852,7 @@ public class InvoicePdfGenerator {
             curX += COL[i];
             boolean isSubDivider = isFirstPage && ((i == CGST_RATE_COL) || (i == SGST_RATE_COL));
             if (isSubDivider) {
-                vline(cs, curX, HDR_MID, HDR_MID - botY, 0.5f, BLACK);
+                vline(cs, curX, topY - (HDR_TOP - HDR_MID), topY - (HDR_TOP - HDR_MID) - botY, 0.5f, BLACK);
             } else {
                 vline(cs, curX, topY, h, 0.5f, BLACK);
             }
@@ -1107,18 +1225,12 @@ public class InvoicePdfGenerator {
 
     private static class Financials {
         double labourBase = 0;
-        double labourCgst = 0;
-        double labourSgst = 0;
         double partsBase = 0;
-        double partsCgst = 0;
-        double partsSgst = 0;
         final List<TaxItem> labourTaxes = new ArrayList<>();
         final List<TaxItem> partsTaxes  = new ArrayList<>();
         final List<TaxItem> labourIgst = new ArrayList<>();
         final List<TaxItem> partsIgst  = new ArrayList<>();
         boolean interState;
-        double labourIgstTotal;
-        double partsIgstTotal;
         double partsNetTaxable;
         double finalLabour;
         double finalParts;
@@ -1129,101 +1241,90 @@ public class InvoicePdfGenerator {
         double adj;
     }
 
+    private static double taxableOf(InvoiceLineItem li) {
+        double base = li.getBaseAmount() != null ? li.getBaseAmount() : 0.0;
+        return (li.getTaxableAmount() != null && li.getTaxableAmount() > 0) ? li.getTaxableAmount() : base;
+    }
+
+    static double lineTotal(InvoiceLineItem li) {
+        double taxable = taxableOf(li);
+        boolean igst = z(li.getIgstAmount()) > 0 || z(li.getIgstRate()) > 0;
+        double rate = igst ? z(li.getIgstRate()) : z(li.getCgstRate()) + z(li.getSgstRate());
+        if (rate > 0 && taxable > 0) return Money.withTax(taxable, rate);
+        if (li.getTotalAmount() != null) return li.getTotalAmount();
+        return Money.add(taxable, z(li.getCgstAmount()), z(li.getSgstAmount()), z(li.getIgstAmount()));
+    }
+
+    private static void addTax(Map<Double, double[]> map, double rate, double cgst, double sgst) {
+        double[] acc = map.computeIfAbsent(rate, k -> new double[2]);
+        acc[0] = Money.add(acc[0], cgst);
+        acc[1] = Money.add(acc[1], sgst);
+    }
+
     private static Financials calculateFinancials(Invoice inv) {
         Financials f = new Financials();
-        Map<Double, Double> labourTaxableMap = new TreeMap<>();
-        Map<Double, Double> partsTaxableMap  = new TreeMap<>();
-        Map<Double, Double> labourIgstMap = new TreeMap<>();
-        Map<Double, Double> partsIgstMap  = new TreeMap<>();
+        Map<Double, double[]> labourTax = new TreeMap<>();
+        Map<Double, double[]> partsTax  = new TreeMap<>();
+        Map<Double, double[]> labourIgstMap = new TreeMap<>();
+        Map<Double, double[]> partsIgstMap  = new TreeMap<>();
+        double partsTotal = 0, labourTotal = 0, tax = 0, taxable = 0;
+        boolean hasLines = inv.getLineItems() != null && !inv.getLineItems().isEmpty();
 
         if (inv.getLineItems() != null) {
             for (InvoiceLineItem li : inv.getLineItems()) {
                 boolean isPart = "PARTS".equalsIgnoreCase(li.getType()) || "ANCILLARY".equalsIgnoreCase(li.getType());
-                double base = li.getBaseAmount() != null ? li.getBaseAmount() : 0.0;
-                double taxable = (li.getTaxableAmount() != null && li.getTaxableAmount() > 0) ? li.getTaxableAmount() : base;
-                double rate = li.getCgstRate() != null ? li.getCgstRate() : 0.0;
+                double t = taxableOf(li);
+                double lt = lineTotal(li);
+                taxable = Money.add(taxable, t);
+                tax = Money.add(tax, Money.subtract(lt, t));
+                if (isPart) {
+                    partsTotal = Money.add(partsTotal, lt);
+                    f.partsBase = Money.add(f.partsBase, t);
+                } else {
+                    labourTotal = Money.add(labourTotal, lt);
+                    f.labourBase = Money.add(f.labourBase, t);
+                }
 
                 if (z(li.getIgstAmount()) > 0) {
                     f.interState = true;
-                    double igstRate = li.getIgstRate() != null ? li.getIgstRate() : 0.0;
-                    if (isPart) {
-                        f.partsBase += taxable;
-                        partsIgstMap.merge(igstRate, li.getIgstAmount(), Double::sum);
-                    } else {
-                        f.labourBase += taxable;
-                        labourIgstMap.merge(igstRate, li.getIgstAmount(), Double::sum);
-                    }
+                    addTax(isPart ? partsIgstMap : labourIgstMap, z(li.getIgstRate()), li.getIgstAmount(), 0);
                     continue;
                 }
-
-                if (isPart) {
-                    f.partsBase += taxable;
-                    partsTaxableMap.put(rate, partsTaxableMap.getOrDefault(rate, 0.0) + taxable);
-                } else {
-                    f.labourBase += taxable;
-                    labourTaxableMap.put(rate, labourTaxableMap.getOrDefault(rate, 0.0) + taxable);
-                }
+                double rate = z(li.getCgstRate());
+                double cgst = li.getCgstAmount() != null ? li.getCgstAmount() : Money.percent(t, rate);
+                double sgst = li.getSgstAmount() != null ? li.getSgstAmount() : Money.percent(t, z(li.getSgstRate()));
+                addTax(isPart ? partsTax : labourTax, rate, cgst, sgst);
             }
         }
 
-        for (Map.Entry<Double, Double> e : labourTaxableMap.entrySet()) {
-            double rate = e.getKey();
-            double tax = Math.round(e.getValue() * rate / 100.0 * 100.0) / 100.0;
-            f.labourTaxes.add(new TaxItem(rate, tax, tax));
-            f.labourCgst += tax;
-            f.labourSgst += tax;
+        for (Map.Entry<Double, double[]> e : labourTax.entrySet()) {
+            f.labourTaxes.add(new TaxItem(e.getKey(), e.getValue()[0], e.getValue()[1]));
+        }
+        for (Map.Entry<Double, double[]> e : partsTax.entrySet()) {
+            f.partsTaxes.add(new TaxItem(e.getKey(), e.getValue()[0], e.getValue()[1]));
+        }
+        for (Map.Entry<Double, double[]> e : labourIgstMap.entrySet()) {
+            f.labourIgst.add(new TaxItem(e.getKey(), e.getValue()[0], 0));
+        }
+        for (Map.Entry<Double, double[]> e : partsIgstMap.entrySet()) {
+            f.partsIgst.add(new TaxItem(e.getKey(), e.getValue()[0], 0));
         }
 
-        for (Map.Entry<Double, Double> e : partsTaxableMap.entrySet()) {
-            double rate = e.getKey();
-            double tax = Math.round(e.getValue() * rate / 100.0 * 100.0) / 100.0;
-            f.partsTaxes.add(new TaxItem(rate, tax, tax));
-            f.partsCgst += tax;
-            f.partsSgst += tax;
-        }
-
-        for (Map.Entry<Double, Double> e : labourIgstMap.entrySet()) {
-            double tax = Math.round(e.getValue() * 100.0) / 100.0;
-            f.labourIgst.add(new TaxItem(e.getKey(), tax, 0));
-            f.labourIgstTotal += tax;
-        }
-        for (Map.Entry<Double, Double> e : partsIgstMap.entrySet()) {
-            double tax = Math.round(e.getValue() * 100.0) / 100.0;
-            f.partsIgst.add(new TaxItem(e.getKey(), tax, 0));
-            f.partsIgstTotal += tax;
-        }
-
-        f.partsNetTaxable = Math.round(f.partsBase * 100.0) / 100.0;
-        f.labourBase = Math.round(f.labourBase * 100.0) / 100.0;
-        f.labourCgst = Math.round(f.labourCgst * 100.0) / 100.0;
-        f.labourSgst = Math.round(f.labourSgst * 100.0) / 100.0;
-        f.partsCgst = Math.round(f.partsCgst * 100.0) / 100.0;
-        f.partsSgst = Math.round(f.partsSgst * 100.0) / 100.0;
-
-        if (inv.getPartsNetTaxableAmount() != null && inv.getPartsNetTaxableAmount() > 0) {
-            f.partsNetTaxable = inv.getPartsNetTaxableAmount();
-        } else {
-            f.partsNetTaxable = Math.round(f.partsBase * 100.0) / 100.0;
-        }
-
-        f.finalLabour = Math.round((f.labourBase + f.labourCgst + f.labourSgst + f.labourIgstTotal) * 100.0) / 100.0;
-        f.finalParts = Math.round((f.partsNetTaxable + f.partsCgst + f.partsSgst + f.partsIgstTotal) * 100.0) / 100.0;
-        f.subTotal = Math.round((f.labourBase + f.partsNetTaxable) * 100.0) / 100.0;
-
-        if (inv.getTotalTaxAmount() != null && inv.getTotalTaxAmount() > 0) {
-            f.totalTax = inv.getTotalTaxAmount();
-        } else {
-            f.totalTax = Math.round((f.labourCgst + f.labourSgst + f.partsCgst + f.partsSgst + f.labourIgstTotal + f.partsIgstTotal) * 100.0) / 100.0;
-        }
-
+        f.partsNetTaxable = inv.getPartsNetTaxableAmount() != null && inv.getPartsNetTaxableAmount() > 0
+                ? inv.getPartsNetTaxableAmount() : f.partsBase;
+        f.finalLabour = labourTotal;
+        f.finalParts = partsTotal;
+        f.subTotal = Money.add(f.labourBase, f.partsNetTaxable);
         f.adj = coalesce0(inv.getAdjustments());
 
-        if (inv.getGrandTotal() != null && inv.getGrandTotal() > 0) {
-            f.grandTotal = inv.getGrandTotal();
-            f.gross = Math.round((f.grandTotal - f.adj) * 100.0) / 100.0;
+        if (hasLines) {
+            f.totalTax = tax;
+            f.gross = Money.add(labourTotal, partsTotal);
+            f.grandTotal = Money.add(f.gross, f.adj);
         } else {
-            f.gross = Math.round((f.finalLabour + f.finalParts) * 100.0) / 100.0;
-            f.grandTotal = Math.round((f.gross + f.adj) * 100.0) / 100.0;
+            f.totalTax = coalesce0(inv.getTotalTaxAmount());
+            f.grandTotal = coalesce0(inv.getGrandTotal());
+            f.gross = Money.subtract(f.grandTotal, f.adj);
         }
 
         return f;
@@ -1312,12 +1413,20 @@ public class InvoicePdfGenerator {
 
     private static String dealerCity(Invoice inv) {
         if (!notBlank(inv.getDealerAddress())) return "";
-        String[] lines = inv.getDealerAddress().split("\\n");
-        String last = lines[lines.length - 1];
-        int comma = last.indexOf(',');
-        int dash = last.indexOf(" - ");
-        int end = comma >= 0 ? comma : (dash >= 0 ? dash : last.length());
-        return last.substring(0, end).trim();
+        String addr = inv.getDealerAddress().trim();
+        if (addr.contains("\n")) {
+            String[] lines = addr.split("\\n");
+            String last = lines[lines.length - 1];
+            int comma = last.indexOf(',');
+            int dash = last.indexOf(" - ");
+            int end = comma >= 0 ? comma : (dash >= 0 ? dash : last.length());
+            return last.substring(0, end).trim();
+        }
+        List<String> parts = new ArrayList<>(Arrays.asList(addr.split("\\s*,\\s*")));
+        if (!parts.isEmpty() && parts.get(parts.size() - 1).matches("\\d{6}")) parts.remove(parts.size() - 1);
+        if (!parts.isEmpty() && parts.get(parts.size() - 1).equalsIgnoreCase("India")) parts.remove(parts.size() - 1);
+        if (!parts.isEmpty()) parts.remove(parts.size() - 1);
+        return parts.isEmpty() ? "" : parts.get(parts.size() - 1);
     }
 
     private static double coalesce0(Double d)       { return d == null ? 0 : d; }
@@ -1387,6 +1496,10 @@ public class InvoicePdfGenerator {
     }
 
     public static Invoice createSampleMultiInvoice() {
+        return createSampleMultiInvoice(false);
+    }
+
+    public static Invoice createSampleMultiInvoice(boolean company) {
         Invoice inv = new Invoice();
         inv.setInvoiceNumber("IPM2GA2526001540");
         inv.setInvoiceDate(java.time.LocalDate.of(2026, 3, 27));
@@ -1403,7 +1516,7 @@ public class InvoicePdfGenerator {
         inv.setServiceType("E Breakdown");
         inv.setPreparedBy("KISHORE KUMAR");
         inv.setCourtCity("GALUDIH");
-        inv.setDealerAddress("SAMPLE DEALER ADDRESS\nJAMSHEDPUR, Jharkhand - 831001");
+        inv.setDealerAddress("SAMPLE DEALER ADDRESS, JAMSHEDPUR, JH, India, 831001");
         inv.setAdjustments(-0.48);
 
         inv.setInsuranceCompany("THE NEW INDIA ASSURANCE CO LTD");
@@ -1413,17 +1526,36 @@ public class InvoicePdfGenerator {
         inv.setNextServiceDate("31/01/2026");
 
         Customer c = new Customer();
-        c.setName("SAMIR KUMAR DAS");
-        c.setAddress("S/O SANTOSH DAS\nNEAR SHITLA MANDIR,VILL-DHARAMBAHAL,TOLA-CHUNUDIH,\nGHATSILA\nGOLMURI-CUM-JUGSALAI, PURBI SINGHBHUM\nJAMSHEDPUR, 832104\nJharkhand(20)");
-        c.setPhone("9031350341");
-        c.setCustomerGstin("20ALXPD1799D2Z1");
-        c.setPan("ALXPD1799D");
-        c.setAccountCode("1-182KH3Z5");
-        c.setLoyaltyMemberNumber("xxxxx");
+        if (company) {
+            c.setName("Sample Traders Private Limited");
+            c.setCustomerType("COMPANY");
+            c.setAddress("12 SAMPLE PARK ROAD NO 4 P.S TESTPUR\nDEMO-DISTRICT JAMSHEDPUR,\nJHARKHAND 831001\nSAMPLEPUR, DEMO-DISTRICT, JH, 831001, IN");
+            c.setBillingAddress("12 SAMPLE PARK ROAD NO 4 P.S TESTPUR\nDEMO-DISTRICT JAMSHEDPUR,\nJHARKHAND 831001\nSAMPLEPUR, DEMO-DISTRICT, JH, 831001, IN");
+            c.setPincode("831001");
+            c.setKeyAccountNumber("100000000001");
+            c.setPhone("9000000001");
+            c.setCustomerGstin("20ALXPD1799D2Z1");
+            c.setAccountCode("A-1000001");
+            inv.setKeyAccountNumber("100000000001");
+        } else {
+            c.setName("Ramesh Kumar Test");
+            c.setFatherName("Mahesh Test");
+            c.setAddress("AT- SAMPLEPUR, TESTPARA ,\nDEMOGANJ, DEMO-DISTRICT");
+            c.setPincode("825000");
+            c.setState("Jharkhand");
+            c.setStateCode("20");
+            c.setPhone("9000000002");
+            c.setAccountCode("1-ABCD123");
+        }
         inv.setCustomer(c);
-        inv.setCustomerGstin("20ALXPD1799D2Z1");
-        inv.setCustomerPan("ALXPD1799D");
-        inv.setAccountCode("1-182KH3Z5");
+        inv.setCustomerType(c.getCustomerType());
+        if (company) {
+            inv.setCustomerGstin("20ALXPD1799D2Z1");
+            inv.setCustomerPan("ALXPD1799D");
+            inv.setAccountCode("A-1000001");
+        } else {
+            inv.setAccountCode("1-ABCD123");
+        }
 
         JobCard jc = new JobCard();
         Vehicle v = new Vehicle();

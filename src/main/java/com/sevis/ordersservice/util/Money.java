@@ -19,6 +19,11 @@ public final class Money {
         return BigDecimal.valueOf(base).multiply(BigDecimal.valueOf(rate)).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP).doubleValue();
     }
 
+    public static double withTax(double taxable, double totalRatePercent) {
+        BigDecimal factor = new BigDecimal(1 + totalRatePercent / 100.0);
+        return new BigDecimal(taxable).multiply(factor).setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+
     public static double add(double... values) {
         BigDecimal total = BigDecimal.ZERO;
         for (double v : values) total = total.add(BigDecimal.valueOf(v));
